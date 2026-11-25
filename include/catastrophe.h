@@ -1629,7 +1629,9 @@ static const char *cat__font_search_paths[] = {
 
 /* MLP1 Loong Gamepad raw SDL joystick button mapping.
  * Captured on stockOS via evtest /dev/input/event4 on 2026-05-23. SDL raw
- * joystick button indices follow the exposed Linux BTN_* order. */
+ * joystick button indices follow the exposed Linux BTN_* order. xylem's
+ * "Leaf Gamepad" declares the same buttons in the same order, so these hold
+ * for it too. */
 #define CAT__MLP1_BTN_A       1   /* physical A: BTN_EAST  */
 #define CAT__MLP1_BTN_B       0   /* physical B: BTN_SOUTH */
 #define CAT__MLP1_BTN_X       2   /* physical X: BTN_NORTH */
@@ -3652,10 +3654,10 @@ static void cat__set_axis_direction_x(int dir, uint32_t now) {
  * Tracks every opened joystick/controller by SDL instance id so any connected
  * pad can drive the focused view. Pads SDL recognises as game controllers
  * (SDL_IsGameController, e.g. Bluetooth Xbox pads) are opened via
- * SDL_GameControllerOpen and use the canonical mapping; the built-in pad and
- * Jawaka's virtual "Loong Gamepad" clone stay on the raw platform map even
- * though SDL recognises them, because SDL's mapping for that name reports the
- * face buttons swapped relative to the hardware. */
+ * SDL_GameControllerOpen and use the canonical mapping; the built-in pad,
+ * Jawaka's virtual "Loong Gamepad" clone and xylem's "Leaf Gamepad" stay on
+ * the raw platform map even though SDL recognises them, because SDL's mapping
+ * reports their face buttons swapped relative to the hardware. */
 
 static int cat__pad_find(SDL_JoystickID id) {
     for (int i = 0; i < CAT__MAX_PADS; i++) {
@@ -3684,9 +3686,18 @@ static bool cat__pad_is_controller(SDL_JoystickID id) {
  * A and B come back swapped throughout the UI. */
 #define CAT__BUILTIN_PAD_NAME "Loong Gamepad"
 
+/* xylem's virtual pad (Jawaka's leaf_gamepad.h): one identity on every
+ * board, with the same buttons at the same raw indices as the Loong Gamepad
+ * (CAT__MLP1_BTN_*: face buttons by position, A is BTN_EAST), the d-pad as
+ * hat 0 and the stick as axes 0 and 1. SDL has no mapping for it, and its
+ * Linux auto-mapping would take BTN_SOUTH for A, so it stays on the raw map
+ * too. */
+#define CAT__LEAF_PAD_NAME "Leaf Gamepad"
+
 static bool cat__pad_prefers_raw_map(int device_index) {
     const char *name = SDL_JoystickNameForIndex(device_index);
-    return name && SDL_strcmp(name, CAT__BUILTIN_PAD_NAME) == 0;
+    return name && (SDL_strcmp(name, CAT__BUILTIN_PAD_NAME) == 0 ||
+                    SDL_strcmp(name, CAT__LEAF_PAD_NAME) == 0);
 }
 
 /* Register an SDL joystick device (device index, not instance id). */
