@@ -38,6 +38,12 @@
 #include <poll.h>
 #endif
 
+/* The boards Leaf ships its own payload for. They share one card layout, one
+ * pad and one set of paths, whatever their platform name. */
+#if defined(PLATFORM_MLP1) || defined(PLATFORM_RGDSPLUS)
+#define CAT__LEAF_DEVICE 1
+#endif
+
 #ifdef __linux__
 #include <pthread.h>
 #include <unistd.h>
@@ -45,7 +51,7 @@
 #include <signal.h>
 #include <errno.h>
 #include <sys/wait.h>
-#if defined(PLATFORM_TG5040) || defined(PLATFORM_TG5050) || defined(PLATFORM_MY355) || defined(PLATFORM_MLP1)
+#if defined(PLATFORM_TG5040) || defined(PLATFORM_TG5050) || defined(PLATFORM_MY355) || defined(CAT__LEAF_DEVICE)
 #include <linux/input.h>
 #include <sys/ioctl.h>
 #include <poll.h>
@@ -89,6 +95,16 @@
 #elif defined(PLATFORM_MLP1)
     #define CAT_PLATFORM_NAME "mlp1"
     #define CAT_PLATFORM_IS_DEVICE 1
+    #define CAT__LEAF_BOARD "MLP1"
+    #define CAT__LEAF_SCREEN_W 960
+    #define CAT__LEAF_SCREEN_H 720
+#elif defined(PLATFORM_RGDSPLUS)
+    /* Anbernic RG DS Plus: Leaf draws on the top one of its two panels */
+    #define CAT_PLATFORM_NAME "rgdsplus"
+    #define CAT_PLATFORM_IS_DEVICE 1
+    #define CAT__LEAF_BOARD "RG DS Plus"
+    #define CAT__LEAF_SCREEN_W 1024
+    #define CAT__LEAF_SCREEN_H 768
 #elif defined(PLATFORM_MAC) || defined(__APPLE__)
     #define CAT_PLATFORM_NAME "mac"
     #define CAT_PLATFORM_IS_DEVICE 0
@@ -1487,7 +1503,7 @@ static bool cat__env_flag(const char *name, bool dflt) {
 }
 
 static const char *cat__default_sdcard_path(void) {
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     return CAT__MLP1_DEFAULT_SDCARD_PATH;
 #elif CAT_PLATFORM_IS_DEVICE
     return CAT__RETRO_DEFAULT_SDCARD_PATH;
@@ -1508,7 +1524,7 @@ static const char *cat__system_path(char *buf, size_t buf_size) {
 
     const char *sdcard = cat__sdcard_path();
     if (!sdcard || !buf || buf_size == 0) return NULL;
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     snprintf(buf, buf_size, "%s/UMRK/%s", sdcard, CAT_PLATFORM_NAME);
 #elif CAT_PLATFORM_IS_DEVICE
     snprintf(buf, buf_size, "%s/.system/%s", sdcard, CAT_PLATFORM_NAME);
@@ -1525,7 +1541,7 @@ static const char *cat__launcher_path(char *buf, size_t buf_size) {
 
     const char *sdcard = cat__sdcard_path();
     if (!sdcard || !buf || buf_size == 0) return NULL;
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     snprintf(buf, buf_size, "%s/umrk-launcher", sdcard);
 #else
     const char *system_path = cat__system_path(buf, buf_size);
@@ -1541,7 +1557,7 @@ static const char *cat__userdata_path(char *buf, size_t buf_size) {
 
     const char *sdcard = cat__sdcard_path();
     if (!sdcard || !buf || buf_size == 0) return NULL;
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     snprintf(buf, buf_size, "%s/.userdata/%s", sdcard, CAT_PLATFORM_NAME);
 #elif CAT_PLATFORM_IS_DEVICE
     snprintf(buf, buf_size, "%s/.allium/state", sdcard);
@@ -1556,7 +1572,7 @@ static const char *cat__status_assets_dir(char *buf, size_t buf_size) {
     if (dir) return dir;
 
 #if CAT_PLATFORM_IS_DEVICE
-    #if defined(PLATFORM_MLP1)
+    #if defined(CAT__LEAF_DEVICE)
     char launcher_buf[PATH_MAX];
     const char *launcher = cat__launcher_path(launcher_buf, sizeof(launcher_buf));
     if (!launcher) return NULL;
@@ -1594,7 +1610,7 @@ static const char *cat__font_search_paths[] = {
     "../res/font.ttf",
     "./res/fonts/Inter/Inter.ttf",
     "../res/fonts/Inter/Inter.ttf",
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 #elif defined(PLATFORM_MAC)
     "/System/Library/Fonts/Helvetica.ttc",
@@ -2245,7 +2261,7 @@ static int cat__theme_dirs(const char *out[], int max) {
         snprintf(allium_themes, sizeof(allium_themes), "%s/Themes", sdcard);
         out[n++] = allium_themes;
     }
-#elif defined(PLATFORM_MLP1)
+#elif defined(CAT__LEAF_DEVICE)
     static char launcher_themes[PATH_MAX];
     char launcher_buf[PATH_MAX];
     const char *launcher = cat__launcher_path(launcher_buf, sizeof(launcher_buf));
@@ -2686,7 +2702,7 @@ static void cat__compute_scale_factor(void) {
 }
 
 static void cat__resolve_device_metrics(void) {
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     cat__g.device_scale = 2;
     cat__g.device_padding = 10;
 #elif defined(PLATFORM_TG5040) || !CAT_PLATFORM_IS_DEVICE
@@ -2779,7 +2795,7 @@ static int cat__load_fonts(const char *user_font_path) {
         if (fd && candidate_count < 8) {
             snprintf(candidates[candidate_count++], PATH_MAX, "%s/Nunito.ttf", fd);
         }
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
         char launcher_buf[PATH_MAX];
         const char *launcher = cat__launcher_path(launcher_buf, sizeof(launcher_buf));
         if (launcher && candidate_count < 8 &&
@@ -2872,7 +2888,7 @@ static bool cat__resolve_symbol_font_path(char *out, size_t out_size) {
         snprintf(out, out_size, "%s/font.ttf", fd);
         if (access(out, R_OK) == 0) return true;
     }
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     char launcher_buf[PATH_MAX];
     const char *launcher = cat__launcher_path(launcher_buf, sizeof(launcher_buf));
     if (launcher &&
@@ -3021,7 +3037,7 @@ static bool cat__resolve_cjk_font_path(const char *rel, char *out, size_t out_si
         snprintf(out, out_size, "%s/%s", fd, rel);
         if (access(out, R_OK) == 0) return true;
     }
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     char launcher_buf[PATH_MAX];
     const char *launcher = cat__launcher_path(launcher_buf, sizeof(launcher_buf));
     if (launcher &&
@@ -3146,7 +3162,7 @@ int cat_set_font_bump(int bump) {
 /* Map SDL joystick button to virtual button (raw joystick — used on TrimUI) */
 #if !defined(PLATFORM_MY355)
 static cat_button cat__map_joy_button(uint8_t btn) {
-#if defined(PLATFORM_MLP1)
+#if defined(CAT__LEAF_DEVICE)
     switch (btn) {
         case CAT__MLP1_BTN_A:      return CAT_BTN_A;
         case CAT__MLP1_BTN_B:      return CAT_BTN_B;
@@ -3161,7 +3177,7 @@ static cat_button cat__map_joy_button(uint8_t btn) {
         case CAT__MLP1_BTN_MENU:   return CAT_BTN_MENU;
         case CAT__MLP1_BTN_STICK:  return CAT_BTN_STICK;
         default:
-            cat_log("MLP1 input: unmapped joystick button=%u", (unsigned)btn);
+            cat_log(CAT__LEAF_BOARD " input: unmapped joystick button=%u", (unsigned)btn);
             return CAT_BTN_NONE;
     }
 #else
@@ -6121,6 +6137,8 @@ static int cat__get_battery_percent(void) {
     int cap;
     #if defined(PLATFORM_MY355) || defined(PLATFORM_MLP1)
     cap = cat__read_sysfs_int("/sys/class/power_supply/battery/capacity");
+    #elif defined(PLATFORM_RGDSPLUS)
+    cap = cat__read_sysfs_int("/sys/class/power_supply/rk817-battery/capacity");
     #else /* tg5040, tg5050 */
     cap = cat__read_sysfs_int("/sys/class/power_supply/axp2202-battery/capacity");
     #endif
@@ -6145,6 +6163,9 @@ static bool cat__is_charging(void) {
     charger = cat__read_sysfs_int("/sys/class/power_supply/ac/online");
     if (charger != 1)
         charger = cat__read_sysfs_int("/sys/class/power_supply/usb/online");
+    return charger == 1;
+    #elif defined(PLATFORM_RGDSPLUS)
+    charger = cat__read_sysfs_int("/sys/class/power_supply/rk817-charger/online");
     return charger == 1;
     #elif defined(PLATFORM_MY355)
     charger = cat__read_sysfs_int("/sys/class/power_supply/ac/online");
@@ -7185,7 +7206,7 @@ static const char **cat__power_input_paths(void) {
     static const char *paths[] = { "/dev/input/event1", NULL };
     #elif defined(PLATFORM_TG5050)
     static const char *paths[] = { "/dev/input/event2", NULL };
-    #elif defined(PLATFORM_MLP1)
+    #elif defined(CAT__LEAF_DEVICE)
     static const char *paths[] = { NULL };
     #else
     static const char *paths[] = { "/dev/input/event1", NULL };
@@ -7765,16 +7786,16 @@ int cat_init(cat_config *cfg) {
     } else {
         /* Fullscreen — get native display resolution */
         SDL_DisplayMode dm;
-        #if defined(PLATFORM_MLP1)
+        #if defined(CAT__LEAF_DEVICE)
         if (SDL_GetDesktopDisplayMode(0, &dm) == 0) {
-            cat_log("MLP1 native display mode: %dx%d", dm.w, dm.h);
+            cat_log(CAT__LEAF_BOARD " native display mode: %dx%d", dm.w, dm.h);
         } else {
-            cat_log("MLP1 native display mode unavailable: %s", SDL_GetError());
+            cat_log(CAT__LEAF_BOARD " native display mode unavailable: %s", SDL_GetError());
         }
         const char *ww = getenv("CAT_WINDOW_WIDTH");
         const char *wh = getenv("CAT_WINDOW_HEIGHT");
-        cat__g.screen_w = ww ? atoi(ww) : 960;
-        cat__g.screen_h = wh ? atoi(wh) : 720;
+        cat__g.screen_w = ww ? atoi(ww) : CAT__LEAF_SCREEN_W;
+        cat__g.screen_h = wh ? atoi(wh) : CAT__LEAF_SCREEN_H;
         #else
         if (SDL_GetDesktopDisplayMode(0, &dm) == 0) {
             cat__g.screen_w = dm.w;
@@ -7886,7 +7907,7 @@ int cat_init(cat_config *cfg) {
        the first real commit — and each of these vsync'd presents blocks
        ~90ms while the surface is occluded by the boot transition, so the
        flush is skipped there. */
-    #if !defined(PLATFORM_MLP1)
+    #if !defined(CAT__LEAF_DEVICE)
     for (int i = 0; i < 3; i++) {
         SDL_SetRenderDrawColor(cat__g.renderer, 0, 0, 0, 255);
         SDL_RenderClear(cat__g.renderer);
@@ -7990,8 +8011,8 @@ int cat_init(cat_config *cfg) {
     CAT__INIT_MARK(init_ms_assets);
 
     /* Always start the power-button handler on supported device ports. */
-    #if defined(PLATFORM_MLP1)
-    cat_log("Power handler: disabled on MLP1 pending stock-service audit");
+    #if defined(CAT__LEAF_DEVICE)
+    cat_log("Power handler: disabled on " CAT__LEAF_BOARD " pending stock-service audit");
     #else
     cat_set_power_handler(true);
     #endif
