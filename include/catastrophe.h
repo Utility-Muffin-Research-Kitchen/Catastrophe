@@ -6754,6 +6754,9 @@ static inline cat__status_bar_layout cat__resolve_status_bar_layout(const cat_st
 static int cat__battery_level_text(char *buf, size_t n) {
     int bat = cat__get_battery_percent();
     if (bat < 0) { if (n) buf[0] = '\0'; return -1; }
+    /* Already 0..100; bounded here too so GCC sees "100%" fits once the
+       MLP1's second sysfs read hides the range (-Wformat-truncation). */
+    if (bat > 100) bat = 100;
     snprintf(buf, n, "%d%%", bat);
     return bat;
 }
