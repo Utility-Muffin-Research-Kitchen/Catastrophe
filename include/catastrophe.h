@@ -6137,6 +6137,12 @@ static int cat__get_battery_percent(void) {
     int cap;
     #if defined(PLATFORM_MY355) || defined(PLATFORM_MLP1)
     cap = cat__read_sysfs_int("/sys/class/power_supply/battery/capacity");
+    #if defined(PLATFORM_MLP1)
+    /* The MLP1 on a mainline kernel (xylem) names its fuel gauge after the
+       PMIC, as the RG DS Plus does; read only when stock's is absent. */
+    if (cap < 0)
+        cap = cat__read_sysfs_int("/sys/class/power_supply/rk817-battery/capacity");
+    #endif
     #elif defined(PLATFORM_RGDSPLUS)
     cap = cat__read_sysfs_int("/sys/class/power_supply/rk817-battery/capacity");
     #else /* tg5040, tg5050 */
@@ -6163,6 +6169,10 @@ static bool cat__is_charging(void) {
     charger = cat__read_sysfs_int("/sys/class/power_supply/ac/online");
     if (charger != 1)
         charger = cat__read_sysfs_int("/sys/class/power_supply/usb/online");
+    /* Mainline (xylem) has neither supply, only the PMIC's charger. Read
+       only when stock's are absent, not when they say "not charging". */
+    if (charger < 0)
+        charger = cat__read_sysfs_int("/sys/class/power_supply/rk817-charger/online");
     return charger == 1;
     #elif defined(PLATFORM_RGDSPLUS)
     charger = cat__read_sysfs_int("/sys/class/power_supply/rk817-charger/online");
@@ -6744,6 +6754,9 @@ static inline cat__status_bar_layout cat__resolve_status_bar_layout(const cat_st
 static int cat__battery_level_text(char *buf, size_t n) {
     int bat = cat__get_battery_percent();
     if (bat < 0) { if (n) buf[0] = '\0'; return -1; }
+    /* Already 0..100; bounded here too so GCC sees "100%" fits once the
+       MLP1's second sysfs read hides the range (-Wformat-truncation). */
+    if (bat > 100) bat = 100;
     snprintf(buf, n, "%d%%", bat);
     return bat;
 }
