@@ -184,6 +184,8 @@
    sleeps mean the app is drawing continuously (video, animation), SDL is
    reading input anyway, and the wake set is not needed until it settles. */
 #define CAT__WAKE_RESCAN_MIN_SLEEP_MS 100
+/* Wake-set fds the render thread can hand the probe worker to close at once. */
+#define CAT__WAKE_CLOSE_MAX 8
 
 /* Max log message length */
 #define CAT_MAX_LOG_LEN 2048
@@ -781,7 +783,9 @@ typedef struct {
                                         cat_init (~200ms on device); the caller runs it
                                         later via cat_init_input(), e.g. after the first
                                         frame is on screen. Input polling lazily
-                                        initializes it as a fallback. */
+                                        initializes it as a fallback. With
+                                        cat_prepare_input() the scan has already run
+                                        and what is left takes a few ms. */
 } cat_config;
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -832,15 +836,41 @@ typedef struct {
     /* Nodes the gamepad sweep already opened and rejected, by identity, so
        later sweeps skip them with a stat() instead of open()+close(). On
        some kernels (MLP1 5.10) closing an evdev fd waits 16-48 ms, which
-       stalled every rescan by over 100 ms. */
+       stalled every rescan by over 100 ms. Only the thread that sweeps
+       touches it: the probe worker, or the render thread when the worker
+       could not start. */
     struct {
         bool   valid;
         dev_t  rdev;
         ino_t  ino;
         time_t ctime;
     }                   wake_rejected[CAT__WAKE_SCAN_NODES];
+    #if CAT_PLATFORM_IS_DEVICE
+    /* Wake-set probe worker (cat__wake_probe_main): sweeps for gamepads and
+       closes every wake-set fd the render thread lets go of, so no evdev
+       close() runs on the render thread. */
+    struct {
+        pthread_t       thread;
+        pthread_mutex_t mu;
+        pthread_cond_t  cv;
+        bool            running;   /* render thread only */
+        int             notify[2]; /* worker writes a byte when found[] grows */
+        /* Guarded by mu. */
+        bool            stop;
+        bool            sweep;     /* a sweep was asked for */
+        char            held[CAT__WAKE_MAX_FDS][CAT__WAKE_PATH_MAX];
+        int             held_count; /* the render thread's set when it asked */
+        int             found_fds[CAT__WAKE_MAX_FDS];
+        char            found_paths[CAT__WAKE_MAX_FDS][CAT__WAKE_PATH_MAX];
+        int             found_count; /* gamepads waiting to be adopted */
+        int             close_fds[CAT__WAKE_CLOSE_MAX];
+        int             close_count; /* fds handed over to be closed */
+        unsigned        sweeps_done; /* finished sweeps (tests wait on it) */
+    }                   wake_probe;
+    #endif
     int                 idle_wake_fd;      /* borrowed application wake source, -1 = none */
     bool                input_backend_ready; /* joystick subsystem + devices opened */
+    bool                input_prepared;    /* cat_prepare_input() ran SDL's joystick init */
 
     /* Scaling */
     float         scale_factor;
@@ -999,6 +1029,16 @@ void           cat_quit(void);
  * callers run it once the first frame is on screen — input polling also
  * triggers it lazily as a fallback. */
 void           cat_init_input(void);
+/* Run SDL's joystick subsystem init on a helper thread, started before
+ * cat_init(), so it overlaps the app's own startup work instead of blocking
+ * the render thread. On Linux SDL 2 opens every /dev/input/event* node there
+ * to probe it, and on some kernels (MLP1 5.10) each close() of an evdev fd
+ * waits 12-70 ms. Call it after any SDL_SetHint() that init should see, and
+ * make no other SDL call until cat_init() returns: SDL's hints and subsystem
+ * counts are not locked, so cat_init() waits for the helper before it
+ * touches SDL. cat_init_input() then only opens the devices found.
+ * Linux only, a no-op elsewhere; CAT_INPUT_PREPARE=0 turns it off. */
+void           cat_prepare_input(void);
 SDL_Renderer  *cat_get_renderer(void);
 SDL_Window    *cat_get_window(void);
 int            cat_get_screen_width(void);
@@ -4269,6 +4309,8 @@ static uint32_t cat__next_wake_time(void) {
 #if CAT_PLATFORM_IS_DEVICE
 static void cat__wake_rescan(void);
 static bool cat__wake_drain(int fd);
+static void cat__wake_adopt(void);
+static void cat__wake_drop(int i);
 
 /* Should cat_present() rebind the wake set before sleeping sleep_ms? A
    hotplug always does. The periodic sweep (a controller that appeared without
@@ -4314,17 +4356,29 @@ void cat_present(void) {
             if (cat__wake_rescan_due(timeout)) {
                 cat__wake_rescan();
             }
-            if (cat__g.wake_fd_count > 0 || cat__g.idle_wake_fd >= 0) {
+            /* Gamepads the probe worker found since the last frame. */
+            cat__wake_adopt();
+            if (cat__g.wake_fd_count > 0 || cat__g.idle_wake_fd >= 0 ||
+                cat__g.wake_probe.running) {
                 uint32_t start = SDL_GetTicks();
                 int remaining = timeout;
                 while (remaining > 0) {
-                    struct pollfd pfds[CAT__WAKE_MAX_FDS + 1];
-                    for (int i = 0; i < cat__g.wake_fd_count; i++) {
+                    struct pollfd pfds[CAT__WAKE_MAX_FDS + 2];
+                    int wake_count = cat__g.wake_fd_count;
+                    for (int i = 0; i < wake_count; i++) {
                         pfds[i] = (struct pollfd){ cat__g.wake_fds[i], POLLIN, 0 };
                     }
-                    int count = cat__g.wake_fd_count;
-                    if (cat__g.idle_wake_fd >= 0)
+                    int count = wake_count;
+                    int idle_slot = -1, probe_slot = -1;
+                    if (cat__g.idle_wake_fd >= 0) {
+                        idle_slot = count;
                         pfds[count++] = (struct pollfd){ cat__g.idle_wake_fd, POLLIN, 0 };
+                    }
+                    /* The probe worker's results: adopt them, keep sleeping. */
+                    if (cat__g.wake_probe.running) {
+                        probe_slot = count;
+                        pfds[count++] = (struct pollfd){ cat__g.wake_probe.notify[0], POLLIN, 0 };
+                    }
                     /* Never sleep past a rebind opportunity. A controller that
                      * connects while we are blocked here is not in this fd set,
                      * so nothing it sends can wake us -- and idle sleep runs to
@@ -4347,21 +4401,32 @@ void cat_present(void) {
                         }
                         continue;
                     }
-                    if (cat__g.idle_wake_fd >= 0 &&
-                        pfds[count - 1].revents != 0) break;
+                    if (idle_slot >= 0 && pfds[idle_slot].revents != 0) break;
                     bool woke = false;
-                    for (int i = 0; i < cat__g.wake_fd_count; i++) {
+                    bool gone = false;
+                    for (int i = 0; i < wake_count; i++) {
                         if (pfds[i].revents & POLLIN) {
                             if (cat__wake_drain(pfds[i].fd)) woke = true;
                         }
-                        if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-                            cat__g.wake_dirty = true; /* dead node: rebind next pass */
+                        if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) gone = true;
+                    }
+                    if (gone) {
+                        /* A disconnected device's fd reports POLLHUP until it
+                         * is closed, so poll() would return at once for the
+                         * rest of the sleep: let it go and rebind now. */
+                        for (int i = wake_count - 1; i >= 0; i--) {
+                            if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                                cat_log("Input: wake device %s went away", cat__g.wake_paths[i]);
+                                cat__wake_drop(i);
+                            }
                         }
+                        cat__wake_rescan();
                     }
                     /* Sub-deadzone analog noise is drained but not a wake: keep
                      * blocking with the remaining budget so a noisy wireless
                      * stick cannot prevent idle sleep. */
                     if (woke) break;
+                    if (probe_slot >= 0 && pfds[probe_slot].revents != 0) cat__wake_adopt();
                     remaining = timeout - (int)(SDL_GetTicks() - start);
                 }
             } else {
@@ -7428,6 +7493,19 @@ int           cat_get_screen_height(void) { return cat__g.screen_h; }
 
 /* ─── Initialization ─────────────────────────────────────────────────────── */
 
+#ifdef __linux__
+/* Start a helper thread with every signal blocked, so process-directed
+   signals keep reaching the threads that were handling them. */
+static int cat__thread_start_quiet(pthread_t *thread, void *(*fn)(void *)) {
+    sigset_t all, old;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    int rc = pthread_create(thread, NULL, fn, NULL);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    return rc;
+}
+#endif
+
 #if CAT_PLATFORM_IS_DEVICE
 /* Idle wake sources in cat_present(): a bounded collection of non-grabbing,
    read-only evdev fds. The kernel marks them readable on input, so we can
@@ -7435,8 +7513,38 @@ int           cat_get_screen_height(void) { return cat__g.screen_h; }
    events from its own independent fds. The set covers the (virtual) built-in
    pad plus any external controllers and is rebound on hotplug. Paths come
    from CAT_INPUT_WAKE_EVENTS (colon-separated list) and/or the legacy
-   single-path CAT_INPUT_WAKE_EVENT; with neither set, /dev/input/event* is
-   scanned for devices advertising BTN_GAMEPAD. */
+   single-path CAT_INPUT_WAKE_EVENT; /dev/input/event* is also swept for
+   devices advertising BTN_GAMEPAD.
+
+   The sweep opens every node it has not seen and closes each one that is not
+   a gamepad, and on some kernels (MLP1 5.10) a close() of an evdev fd waits
+   for an RCU grace period: 12-70 ms each, measured on a stock MLP1, four of
+   them at every launcher start. So the sweep, and every close of a wake fd,
+   runs on a probe worker thread. The render thread opens only the paths it
+   was given (an open is ~0.1 ms) and adopts the gamepads the worker hands
+   back; the worker's notify pipe wakes an idle poll() to do that. If the
+   worker cannot start, the render thread sweeps and closes itself, as
+   before. */
+
+/* Test seams: where the sweep looks, its gamepad check, and how a wake fd is
+   closed. A test defines them before including this header. */
+#ifndef CAT__WAKE_INPUT_DIR
+#define CAT__WAKE_INPUT_DIR "/dev/input"
+#endif
+#ifndef CAT__WAKE_FD_IS_GAMEPAD
+#define CAT__WAKE_FD_IS_GAMEPAD(fd) cat__wake_fd_is_gamepad(fd)
+#endif
+#ifndef CAT__WAKE_CLOSE
+#define CAT__WAKE_CLOSE(fd) close(fd)
+#endif
+
+static bool cat__wake_fd_is_gamepad(int fd) CAT__MAYBE_UNUSED;
+static bool cat__wake_fd_is_gamepad(int fd) {
+    unsigned char key_bits[(KEY_MAX + 1) / 8];
+    memset(key_bits, 0, sizeof(key_bits));
+    return ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) >= 0
+        && (key_bits[BTN_GAMEPAD / 8] & (1 << (BTN_GAMEPAD % 8)));
+}
 
 static bool cat__wake_have(const char *path) {
     for (int i = 0; i < cat__g.wake_fd_count; i++) {
@@ -7469,13 +7577,30 @@ static void cat__wake_add_list(const char *list) {
     }
 }
 
-/* Auto-scan fallback: devices advertising BTN_GAMEPAD. */
-static void cat__wake_scan_gamepads(void) {
-    unsigned char key_bits[(KEY_MAX + 1) / 8];
-    for (int i = 0; i < CAT__WAKE_SCAN_NODES && cat__g.wake_fd_count < CAT__WAKE_MAX_FDS; i++) {
-        char path[32];
-        snprintf(path, sizeof(path), "/dev/input/event%d", i);
-        if (cat__wake_have(path)) continue;
+static bool cat__wake_probe_stopping(void) {
+    pthread_mutex_lock(&cat__g.wake_probe.mu);
+    bool stop = cat__g.wake_probe.stop;
+    pthread_mutex_unlock(&cat__g.wake_probe.mu);
+    return stop;
+}
+
+/* One pass over event0..N-1 for devices advertising BTN_GAMEPAD. Skips the
+   held paths and the nodes already rejected, keeps up to budget gamepads in
+   fds/paths and closes the rest. Runs on the probe worker, or on the render
+   thread when there is none (on_worker false). Returns how many it kept. */
+static int cat__wake_sweep(const char (*held)[CAT__WAKE_PATH_MAX], int held_count,
+                           int budget, int *fds,
+                           char (*paths)[CAT__WAKE_PATH_MAX], bool on_worker) {
+    int kept = 0;
+    for (int i = 0; i < CAT__WAKE_SCAN_NODES && kept < budget; i++) {
+        if (on_worker && cat__wake_probe_stopping()) break;
+        char path[CAT__WAKE_PATH_MAX];
+        snprintf(path, sizeof(path), "%s/event%d", CAT__WAKE_INPUT_DIR, i);
+        bool is_held = false;
+        for (int h = 0; h < held_count && !is_held; h++) {
+            is_held = strcmp(held[h], path) == 0;
+        }
+        if (is_held) continue;
         struct stat st;
         if (stat(path, &st) != 0) {
             cat__g.wake_rejected[i].valid = false;
@@ -7489,28 +7614,212 @@ static void cat__wake_scan_gamepads(void) {
             cat__g.wake_rejected[i].ino == st.st_ino &&
             cat__g.wake_rejected[i].ctime == st.st_ctime) continue;
         cat__g.wake_rejected[i].valid = false;
-        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
-        memset(key_bits, 0, sizeof(key_bits));
-        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) >= 0
-            && (key_bits[BTN_GAMEPAD / 8] & (1 << (BTN_GAMEPAD % 8)))) {
-            int slot = cat__g.wake_fd_count++;
-            cat__g.wake_fds[slot] = fd;
-            snprintf(cat__g.wake_paths[slot], sizeof(cat__g.wake_paths[slot]), "%s", path);
-            cat_log("Input: idle poll() wake device %s (BTN_GAMEPAD)", path);
+        if (CAT__WAKE_FD_IS_GAMEPAD(fd)) {
+            fds[kept] = fd;
+            snprintf(paths[kept], CAT__WAKE_PATH_MAX, "%s", path);
+            kept++;
         } else {
-            close(fd);
+            CAT__WAKE_CLOSE(fd);
             cat__g.wake_rejected[i].valid = true;
             cat__g.wake_rejected[i].rdev = st.st_rdev;
             cat__g.wake_rejected[i].ino = st.st_ino;
             cat__g.wake_rejected[i].ctime = st.st_ctime;
         }
     }
+    return kept;
+}
+
+static void *cat__wake_probe_main(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&cat__g.wake_probe.mu);
+    while (!cat__g.wake_probe.stop) {
+        if (!cat__g.wake_probe.sweep && cat__g.wake_probe.close_count == 0) {
+            pthread_cond_wait(&cat__g.wake_probe.cv, &cat__g.wake_probe.mu);
+            continue;
+        }
+        int closing[CAT__WAKE_CLOSE_MAX];
+        int close_count = cat__g.wake_probe.close_count;
+        memcpy(closing, cat__g.wake_probe.close_fds, sizeof(int) * (size_t)close_count);
+        cat__g.wake_probe.close_count = 0;
+
+        bool sweep = cat__g.wake_probe.sweep;
+        cat__g.wake_probe.sweep = false;
+        /* Skip what the render thread holds and what it has not adopted
+           yet; fill only the slots left. */
+        char held[CAT__WAKE_MAX_FDS * 2][CAT__WAKE_PATH_MAX];
+        int held_count = 0;
+        for (int i = 0; i < cat__g.wake_probe.held_count; i++) {
+            memcpy(held[held_count++], cat__g.wake_probe.held[i], CAT__WAKE_PATH_MAX);
+        }
+        for (int i = 0; i < cat__g.wake_probe.found_count; i++) {
+            memcpy(held[held_count++], cat__g.wake_probe.found_paths[i], CAT__WAKE_PATH_MAX);
+        }
+        int budget = CAT__WAKE_MAX_FDS - held_count;
+        pthread_mutex_unlock(&cat__g.wake_probe.mu);
+
+        for (int i = 0; i < close_count; i++) CAT__WAKE_CLOSE(closing[i]);
+        int fds[CAT__WAKE_MAX_FDS];
+        char paths[CAT__WAKE_MAX_FDS][CAT__WAKE_PATH_MAX];
+        int kept = (sweep && budget > 0)
+                       ? cat__wake_sweep((const char (*)[CAT__WAKE_PATH_MAX])held,
+                                         held_count, budget, fds, paths, true)
+                       : 0;
+
+        pthread_mutex_lock(&cat__g.wake_probe.mu);
+        if (sweep) cat__g.wake_probe.sweeps_done++;
+        for (int i = 0; i < kept; i++) {
+            int slot = cat__g.wake_probe.found_count++; /* budget keeps it in range */
+            cat__g.wake_probe.found_fds[slot] = fds[i];
+            memcpy(cat__g.wake_probe.found_paths[slot], paths[i], CAT__WAKE_PATH_MAX);
+        }
+        if (kept > 0) {
+            ssize_t w = write(cat__g.wake_probe.notify[1], "w", 1);
+            (void)w; /* a full pipe already says the same */
+        }
+    }
+    pthread_mutex_unlock(&cat__g.wake_probe.mu);
+    return NULL;
+}
+
+static void cat__wake_probe_start(void) {
+    if (cat__g.wake_probe.running) return;
+    cat__g.wake_probe.stop = false;
+    cat__g.wake_probe.sweep = false;
+    cat__g.wake_probe.held_count = 0;
+    cat__g.wake_probe.found_count = 0;
+    cat__g.wake_probe.close_count = 0;
+    if (pipe(cat__g.wake_probe.notify) != 0) {
+        cat_log("Input: no probe worker (pipe: %s); sweeping inline", strerror(errno));
+        return;
+    }
+    for (int i = 0; i < 2; i++) {
+        fcntl(cat__g.wake_probe.notify[i], F_SETFD, FD_CLOEXEC);
+        fcntl(cat__g.wake_probe.notify[i], F_SETFL,
+              fcntl(cat__g.wake_probe.notify[i], F_GETFL) | O_NONBLOCK);
+    }
+    pthread_mutex_init(&cat__g.wake_probe.mu, NULL);
+    pthread_cond_init(&cat__g.wake_probe.cv, NULL);
+    if (cat__thread_start_quiet(&cat__g.wake_probe.thread, cat__wake_probe_main) != 0) {
+        cat_log("Input: no probe worker (thread); sweeping inline");
+        pthread_cond_destroy(&cat__g.wake_probe.cv);
+        pthread_mutex_destroy(&cat__g.wake_probe.mu);
+        close(cat__g.wake_probe.notify[0]);
+        close(cat__g.wake_probe.notify[1]);
+        return;
+    }
+    cat__g.wake_probe.running = true;
+}
+
+/* Join the worker. A close or probe in flight finishes first; whatever it
+   was still holding is closed here. */
+static void cat__wake_probe_stop(void) {
+    if (!cat__g.wake_probe.running) return;
+    pthread_mutex_lock(&cat__g.wake_probe.mu);
+    cat__g.wake_probe.stop = true;
+    pthread_cond_signal(&cat__g.wake_probe.cv);
+    pthread_mutex_unlock(&cat__g.wake_probe.mu);
+    pthread_join(cat__g.wake_probe.thread, NULL);
+    cat__g.wake_probe.running = false;
+    for (int i = 0; i < cat__g.wake_probe.found_count; i++) {
+        CAT__WAKE_CLOSE(cat__g.wake_probe.found_fds[i]);
+    }
+    for (int i = 0; i < cat__g.wake_probe.close_count; i++) {
+        CAT__WAKE_CLOSE(cat__g.wake_probe.close_fds[i]);
+    }
+    cat__g.wake_probe.found_count = 0;
+    cat__g.wake_probe.close_count = 0;
+    close(cat__g.wake_probe.notify[0]);
+    close(cat__g.wake_probe.notify[1]);
+    pthread_cond_destroy(&cat__g.wake_probe.cv);
+    pthread_mutex_destroy(&cat__g.wake_probe.mu);
+}
+
+/* Let go of a wake fd: the worker closes it, off the render thread. */
+static void cat__wake_close_later(int fd) {
+    if (fd < 0) return;
+    if (cat__g.wake_probe.running) {
+        pthread_mutex_lock(&cat__g.wake_probe.mu);
+        if (cat__g.wake_probe.close_count < CAT__WAKE_CLOSE_MAX) {
+            cat__g.wake_probe.close_fds[cat__g.wake_probe.close_count++] = fd;
+            pthread_cond_signal(&cat__g.wake_probe.cv);
+            pthread_mutex_unlock(&cat__g.wake_probe.mu);
+            return;
+        }
+        pthread_mutex_unlock(&cat__g.wake_probe.mu);
+    }
+    CAT__WAKE_CLOSE(fd);
+}
+
+/* Take a gamepad the sweep found into the wake set, or let it go. */
+static void cat__wake_keep(int fd, const char *path) {
+    if (cat__g.wake_fd_count >= CAT__WAKE_MAX_FDS || cat__wake_have(path)) {
+        cat__wake_close_later(fd);
+        return;
+    }
+    int slot = cat__g.wake_fd_count++;
+    cat__g.wake_fds[slot] = fd;
+    snprintf(cat__g.wake_paths[slot], sizeof(cat__g.wake_paths[slot]), "%s", path);
+    cat_log("Input: idle poll() wake device %s (BTN_GAMEPAD)", path);
+}
+
+/* Adopt what the worker found. Cheap when it found nothing. */
+static void cat__wake_adopt(void) {
+    if (!cat__g.wake_probe.running) return;
+    /* Drain first: a byte written after this belongs to results this call
+       may not see, and must stay for the next poll(). */
+    char drain[16];
+    while (read(cat__g.wake_probe.notify[0], drain, sizeof(drain)) > 0) {}
+    int fds[CAT__WAKE_MAX_FDS];
+    char paths[CAT__WAKE_MAX_FDS][CAT__WAKE_PATH_MAX];
+    pthread_mutex_lock(&cat__g.wake_probe.mu);
+    int count = cat__g.wake_probe.found_count;
+    memcpy(fds, cat__g.wake_probe.found_fds, sizeof(int) * (size_t)count);
+    memcpy(paths, cat__g.wake_probe.found_paths, sizeof(paths[0]) * (size_t)count);
+    cat__g.wake_probe.found_count = 0;
+    pthread_mutex_unlock(&cat__g.wake_probe.mu);
+    for (int i = 0; i < count; i++) cat__wake_keep(fds[i], paths[i]);
+}
+
+/* Sweep for gamepads: on the worker when there is one, otherwise here. */
+static void cat__wake_sweep_request(void) {
+    if (cat__g.wake_probe.running) {
+        pthread_mutex_lock(&cat__g.wake_probe.mu);
+        for (int i = 0; i < cat__g.wake_fd_count; i++) {
+            memcpy(cat__g.wake_probe.held[i], cat__g.wake_paths[i], CAT__WAKE_PATH_MAX);
+        }
+        cat__g.wake_probe.held_count = cat__g.wake_fd_count;
+        cat__g.wake_probe.sweep = true;
+        pthread_cond_signal(&cat__g.wake_probe.cv);
+        pthread_mutex_unlock(&cat__g.wake_probe.mu);
+        return;
+    }
+    int fds[CAT__WAKE_MAX_FDS];
+    char paths[CAT__WAKE_MAX_FDS][CAT__WAKE_PATH_MAX];
+    int kept = cat__wake_sweep((const char (*)[CAT__WAKE_PATH_MAX])cat__g.wake_paths,
+                               cat__g.wake_fd_count,
+                               CAT__WAKE_MAX_FDS - cat__g.wake_fd_count, fds, paths,
+                               false);
+    for (int i = 0; i < kept; i++) cat__wake_keep(fds[i], paths[i]);
+}
+
+/* Drop wake fd i (its device went away or it reports an error). */
+static void cat__wake_drop(int i) {
+    cat__wake_close_later(cat__g.wake_fds[i]);
+    for (int k = i + 1; k < cat__g.wake_fd_count; k++) {
+        cat__g.wake_fds[k - 1] = cat__g.wake_fds[k];
+        memcpy(cat__g.wake_paths[k - 1], cat__g.wake_paths[k], sizeof(cat__g.wake_paths[k]));
+    }
+    cat__g.wake_fd_count--;
+    cat__g.wake_fds[cat__g.wake_fd_count] = -1;
+    cat__g.wake_paths[cat__g.wake_fd_count][0] = '\0';
 }
 
 static void cat__wake_close_all(void) {
+    cat__wake_probe_stop();
     for (int i = 0; i < cat__g.wake_fd_count; i++) {
-        if (cat__g.wake_fds[i] >= 0) close(cat__g.wake_fds[i]);
+        if (cat__g.wake_fds[i] >= 0) CAT__WAKE_CLOSE(cat__g.wake_fds[i]);
         cat__g.wake_fds[i] = -1;
         cat__g.wake_paths[i][0] = '\0';
     }
@@ -7526,43 +7835,32 @@ static bool cat__wake_has_overrides(void) {
 
 static void cat__wake_init(void) {
     cat__wake_close_all();
+    cat__wake_probe_start();
     cat__wake_add_list(getenv("CAT_INPUT_WAKE_EVENTS"));
     cat__wake_add(getenv("CAT_INPUT_WAKE_EVENT"));
     /* Same reasoning as the rescan: a pad connected before this process
        started can already be missing from an inherited list. */
-    cat__wake_scan_gamepads();
-    if (cat__g.wake_fd_count == 0) {
+    cat__wake_sweep_request();
+    if (cat__g.wake_fd_count == 0 && !cat__g.wake_probe.running) {
         cat_log("Input: no gamepad evdev device for poll() wake; using timed sleep");
     }
     cat__g.wake_rescan_ms = SDL_GetTicks() + CAT__WAKE_RESCAN_MS;
     cat__g.wake_dirty = false;
 }
 
-/* Light periodic rebind: close descriptors whose device node vanished
-   (disconnect), reopen paths that reappeared (reconnect), and — only in
-   auto-scan mode — pick up newly connected gamepads. */
+/* Light periodic rebind: let go of descriptors whose device node vanished
+   (disconnect), reopen paths that reappeared (reconnect), and sweep for newly
+   connected gamepads. */
 static void cat__wake_rescan(void) {
     cat__g.wake_rescan_ms = SDL_GetTicks() + CAT__WAKE_RESCAN_MS;
     cat__g.wake_dirty = false;
 
-    for (int i = 0; i < cat__g.wake_fd_count; i++) {
+    for (int i = cat__g.wake_fd_count - 1; i >= 0; i--) {
         if (access(cat__g.wake_paths[i], F_OK) != 0) {
             cat_log("Input: wake device %s disconnected", cat__g.wake_paths[i]);
-            close(cat__g.wake_fds[i]);
-            cat__g.wake_fds[i] = -1;
+            cat__wake_drop(i);
         }
     }
-    /* Compact */
-    int out = 0;
-    for (int i = 0; i < cat__g.wake_fd_count; i++) {
-        if (cat__g.wake_fds[i] < 0) continue;
-        if (out != i) {
-            cat__g.wake_fds[out] = cat__g.wake_fds[i];
-            memcpy(cat__g.wake_paths[out], cat__g.wake_paths[i], sizeof(cat__g.wake_paths[out]));
-        }
-        out++;
-    }
-    cat__g.wake_fd_count = out;
 
     if (cat__wake_has_overrides()) {
         cat__wake_add_list(getenv("CAT_INPUT_WAKE_EVENTS"));
@@ -7575,8 +7873,8 @@ static void cat__wake_rescan(void) {
      * alone, such a pad drives the UI while being absent from the fd set we
      * sleep on, so every press waits for an unrelated wake and the UI feels a
      * beat behind. The named paths are added first and keep their priority;
-     * this only fills the slots they left. */
-    cat__wake_scan_gamepads();
+     * the sweep only fills the slots they left. */
+    cat__wake_sweep_request();
 }
 
 /* Does this evdev event warrant a wake? Buttons and hats always; analog axes
@@ -7609,17 +7907,88 @@ static bool cat__wake_drain(int fd) {
 }
 #endif
 
-/* Joystick subsystem + device scan (~200ms on device, dominated by the udev
-   walk over /dev/input). Split out of cat_init so apps on the boot path can
-   defer it past their first frame (cat_config.defer_input_init +
-   cat_init_input); the event pump also calls it lazily as a fallback. */
+#ifdef __linux__
+/* cat_prepare_input()'s helper. Kept outside cat__g, which cat_init() clears
+   before it joins the helper. */
+static struct {
+    pthread_t thread;
+    bool      started;
+    bool      skipped;     /* CAT_INPUT_PREPARE=0 */
+    int       result;      /* SDL_InitSubSystem() on the helper */
+    char      error[256];
+    uint32_t  start_ms;
+    uint32_t  run_ms;
+} cat__input_prep;
+
+static uint32_t cat__mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);
+}
+
+static void *cat__input_prep_main(void *unused) {
+    (void)unused;
+    cat__input_prep.result = SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
+    if (cat__input_prep.result < 0) {
+        snprintf(cat__input_prep.error, sizeof(cat__input_prep.error), "%s", SDL_GetError());
+    }
+    cat__input_prep.run_ms = cat__mono_ms() - cat__input_prep.start_ms;
+    return NULL;
+}
+
+/* cat_init(), before its first SDL call: wait for the helper and take over
+   what it set up. Returns how long it waited. */
+static uint32_t cat__input_prep_join(void) {
+    if (cat__input_prep.skipped) {
+        cat_log("Input: CAT_INPUT_PREPARE=0, joystick init stays in cat_init_input()");
+    }
+    if (!cat__input_prep.started) {
+        memset(&cat__input_prep, 0, sizeof(cat__input_prep));
+        return 0;
+    }
+    uint32_t wait_start = cat__mono_ms();
+    pthread_join(cat__input_prep.thread, NULL);
+    uint32_t waited = cat__mono_ms() - wait_start;
+    if (cat__input_prep.result == 0) {
+        cat__g.input_prepared = true;
+        cat_log("Input: joystick init ran on a helper thread in %u ms; cat_init waited %u ms",
+                cat__input_prep.run_ms, waited);
+    } else {
+        cat_log("Input: joystick init on the helper thread failed (%s); "
+                "cat_init_input() will retry it", cat__input_prep.error);
+    }
+    memset(&cat__input_prep, 0, sizeof(cat__input_prep));
+    return waited;
+}
+#endif
+
+void cat_prepare_input(void) {
+#ifdef __linux__
+    if (cat__g.initialized || cat__input_prep.started) return;
+    if (!cat__env_flag("CAT_INPUT_PREPARE", true)) {
+        cat__input_prep.skipped = true;
+        return;
+    }
+    cat__input_prep.start_ms = cat__mono_ms();
+    cat__input_prep.started =
+        cat__thread_start_quiet(&cat__input_prep.thread, cat__input_prep_main) == 0;
+#endif
+}
+
+/* Joystick subsystem + device scan (~200ms on device: SDL opens and closes
+   every /dev/input node to probe it). Split out of cat_init so apps on the
+   boot path can defer it past their first frame (cat_config.defer_input_init
+   + cat_init_input), or run SDL's part on a helper before cat_init
+   (cat_prepare_input); the event pump also calls it lazily as a fallback. */
 static void cat__input_backend_init(void) {
     if (cat__g.input_backend_ready) {
         return;
     }
     cat__g.input_backend_ready = true;
 
-    if (SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) < 0) {
+    if (cat__g.input_prepared) {
+        /* SDL_InitSubSystem already ran on cat_prepare_input()'s helper. */
+    } else if (SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) < 0) {
         cat_log("ERROR: SDL_InitSubSystem(joystick) failed: %s", SDL_GetError());
         return;
     }
@@ -7672,6 +8041,13 @@ int cat_init(cat_config *cfg) {
     }
 
     cat_log("Catastrophe initializing (platform: %s)", CAT_PLATFORM_NAME);
+
+    /* cat_prepare_input()'s helper may still be inside SDL: wait for it
+       before the first SDL call here (SDL_GetTicks included). */
+    uint32_t init_ms_joy_wait = 0;
+    #ifdef __linux__
+    init_ms_joy_wait = cat__input_prep_join();
+    #endif
 
     /* Per-phase init timings, reported in one line before "initialized
        successfully" — keeps boot-time regressions attributable. */
@@ -7995,9 +8371,9 @@ int cat_init(cat_config *cfg) {
     }
 
     cat__g.initialized = true;
-    cat_log("cat_init timings: sdl=%u sdl_joy=%u ttf_img=%u window=%u "
+    cat_log("cat_init timings: joy_wait=%u sdl=%u sdl_joy=%u ttf_img=%u window=%u "
             "renderer=%u sync=%u theme=%u fonts=%u bg=%u assets=%u total=%u",
-            init_ms_sdl, init_ms_sdl_joy, init_ms_ttf_img,
+            init_ms_joy_wait, init_ms_sdl, init_ms_sdl_joy, init_ms_ttf_img,
             init_ms_window, init_ms_renderer, init_ms_sync, init_ms_theme,
             init_ms_fonts, init_ms_bg, init_ms_assets, SDL_GetTicks() - init_t0);
     #undef CAT__INIT_MARK
