@@ -127,14 +127,12 @@ if (rc == CAT_OK) {
 }
 ```
 
-The keyboard now matches Gabagool's 5-row layout:
-- Row 0: Numbers 1-0 + backspace
-- Row 1: QWERTY (centered)
-- Row 2: ASDF + enter
-- Row 3: Shift + ZXCV + symbol toggle
-- Row 4: Space bar
+Catastrophe's general keyboard differs from Gabagool's staggered QWERTY rows. It is a straight grid, ten keys to a row:
+- Row 0: 1-0
+- Rows 1-3: a-j, k-t, u-z with `- _ . '`
+- Row 4: the space bar, full width
 
-**Button mapping** is Gabagool-compatible: B=backspace, X=space, Y=exit, Select=shift, Start=confirm, L1/R1=cursor, Menu=help.
+**Button mapping**: X (or Select) steps through abc, ABC and symbols, where Gabagool's X types a space and Select toggles shift; the space bar is a key. The rest match Gabagool: B=backspace, Y=exit, Start=confirm, L1/R1=cursor, Menu=help. The help text's first line is drawn as a title above the field.
 
 **URL Keyboard** supports configurable shortcuts:
 ```c
@@ -275,7 +273,7 @@ cat_color color = cat_get_theme()->highlight;
 
 | Gabagool | Catastrophe | Base Size | Tier name    |
 |----------|-----------|-----------|--------------|
-| `gabagool.FontExtraLarge` | `CAT_FONT_EXTRA_LARGE` | 24 × device_scale | — |
+| `gabagool.FontExtraLarge` | `CAT_FONT_EXTRA_LARGE` | 24 × device_scale | - |
 | `gabagool.FontLarge` | `CAT_FONT_LARGE` | 16 × device_scale | FONT_LARGE |
 | `gabagool.FontMedium` | `CAT_FONT_MEDIUM` | 14 × device_scale | FONT_MEDIUM |
 | `gabagool.FontSmall` | `CAT_FONT_SMALL` | 12 × device_scale | FONT_SMALL |
@@ -302,7 +300,7 @@ if err != nil {
 int rc = cat_list(&opts, &result);
 if (rc == CAT_CANCELLED) return;   // user backed out
 if (rc == CAT_ERROR) exit(1);      // something broke
-// CAT_OK — success
+// CAT_OK - success
 ```
 
 ### Menu Loop
@@ -380,7 +378,7 @@ while (cat_poll_combo(&combo)) {
 ### Callbacks (_ex variants)
 
 Register with `cat_register_chord_ex` / `cat_register_sequence_ex` to get callbacks that fire
-automatically at trigger/release time — no poll loop required. Polling still works alongside
+automatically at trigger/release time - no poll loop required. Polling still works alongside
 callbacks; both are additive.
 
 #### Gabagool

@@ -152,8 +152,8 @@ consistent desktop preview/testing.
 ## Architecture
 
 ```
-catastrophe.h          — Core: init, lifecycle, input, drawing, theming, fonts, scaling
-catastrophe_widgets.h  — Widgets: list, options list, keyboard, confirmation,
+catastrophe.h          - Core: init, lifecycle, input, drawing, theming, fonts, scaling
+catastrophe_widgets.h  - Widgets: list, options list, keyboard, confirmation,
                         selection, process message, download manager, queue viewer,
                         detail screen, color picker, help overlay, file picker,
                         list pane, scroll view
@@ -192,7 +192,7 @@ The **combo system** adds support for chords (simultaneous button presses like L
 |--------|----------|-------------|
 | List | `cat_list()` | Scrollable item list with selection, multi-select, reorder, trailing hints, optional hidden scrollbar |
 | Options List | `cat_options_list()` | Settings-style list with cycle/keyboard/click/color options |
-| Keyboard | `cat_keyboard()` | 5-row QWERTY keyboard (numbers, qwerty, asdf+enter, shift+zxcv+symbol, space) |
+| Keyboard | `cat_keyboard()` | Straight-grid keyboard (1-0, a-j, k-t, u-z, space) with X stepping through abc, ABC and symbols; the help text's first line is its title |
 | URL Keyboard | `cat_url_keyboard()` | Keyboard with configurable URL shortcuts, symbol alternates, and a `123` / `abc` number-symbol toggle |
 | Download Manager | `cat_download_manager()` | Multi-threaded file downloader with per-file progress bars (requires libcurl) |
 | Confirmation | `cat_confirmation()` | Modal message dialog |
@@ -208,15 +208,15 @@ The **combo system** adds support for chords (simultaneous button presses like L
 
 ## Docs
 
-- [Getting Started](docs/GETTING_STARTED.md) — Step-by-step setup guide
-- [API Reference](docs/API.md) — Complete function/struct reference
-- [Demo Coverage](docs/DEMO_COVERAGE.md) — Demo-to-API coverage matrix
-- [Widget Catalog](docs/WIDGETS.md) — Visual guide to every widget
-- [Porting from Gabagool](docs/PORTING_FROM_GABAGOOL.md) — Migration guide from Go to C
-- [Gabagool Parity v2.9.6](docs/GABAGOOL_PARITY_v2.9.6.md) — Feature parity matrix and backlog
+- [Getting Started](docs/GETTING_STARTED.md) - Step-by-step setup guide
+- [API Reference](docs/API.md) - Complete function/struct reference
+- [Demo Coverage](docs/DEMO_COVERAGE.md) - Demo-to-API coverage matrix
+- [Widget Catalog](docs/WIDGETS.md) - Visual guide to every widget
+- [Porting from Gabagool](docs/PORTING_FROM_GABAGOOL.md) - Migration guide from Go to C
+- [Gabagool Parity v2.9.6](docs/GABAGOOL_PARITY_v2.9.6.md) - Feature parity matrix and backlog
 
 ## License
 
-Catastrophe source code is MIT-licensed — see [LICENSE](LICENSE).
+Catastrophe source code is MIT-licensed - see [LICENSE](LICENSE).
 
 The bundled [res/font.ttf](res/font.ttf) is distributed separately under the SIL Open Font License 1.1. See [res/font.LICENSE.txt](res/font.LICENSE.txt).
