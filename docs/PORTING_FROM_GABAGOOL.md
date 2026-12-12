@@ -273,7 +273,7 @@ cat_color color = cat_get_theme()->highlight;
 
 | Gabagool | Catastrophe | Base Size | Tier name    |
 |----------|-----------|-----------|--------------|
-| `gabagool.FontExtraLarge` | `CAT_FONT_EXTRA_LARGE` | 24 × device_scale | — |
+| `gabagool.FontExtraLarge` | `CAT_FONT_EXTRA_LARGE` | 24 × device_scale | - |
 | `gabagool.FontLarge` | `CAT_FONT_LARGE` | 16 × device_scale | FONT_LARGE |
 | `gabagool.FontMedium` | `CAT_FONT_MEDIUM` | 14 × device_scale | FONT_MEDIUM |
 | `gabagool.FontSmall` | `CAT_FONT_SMALL` | 12 × device_scale | FONT_SMALL |
@@ -300,7 +300,7 @@ if err != nil {
 int rc = cat_list(&opts, &result);
 if (rc == CAT_CANCELLED) return;   // user backed out
 if (rc == CAT_ERROR) exit(1);      // something broke
-// CAT_OK — success
+// CAT_OK - success
 ```
 
 ### Menu Loop
@@ -378,7 +378,7 @@ while (cat_poll_combo(&combo)) {
 ### Callbacks (_ex variants)
 
 Register with `cat_register_chord_ex` / `cat_register_sequence_ex` to get callbacks that fire
-automatically at trigger/release time — no poll loop required. Polling still works alongside
+automatically at trigger/release time - no poll loop required. Polling still works alongside
 callbacks; both are additive.
 
 #### Gabagool

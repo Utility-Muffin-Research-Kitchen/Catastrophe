@@ -152,8 +152,8 @@ consistent desktop preview/testing.
 ## Architecture
 
 ```
-catastrophe.h          — Core: init, lifecycle, input, drawing, theming, fonts, scaling
-catastrophe_widgets.h  — Widgets: list, options list, keyboard, confirmation,
+catastrophe.h          - Core: init, lifecycle, input, drawing, theming, fonts, scaling
+catastrophe_widgets.h  - Widgets: list, options list, keyboard, confirmation,
                         selection, process message, download manager, queue viewer,
                         detail screen, color picker, help overlay, file picker,
                         list pane, scroll view
@@ -208,15 +208,15 @@ The **combo system** adds support for chords (simultaneous button presses like L
 
 ## Docs
 
-- [Getting Started](docs/GETTING_STARTED.md) — Step-by-step setup guide
-- [API Reference](docs/API.md) — Complete function/struct reference
-- [Demo Coverage](docs/DEMO_COVERAGE.md) — Demo-to-API coverage matrix
-- [Widget Catalog](docs/WIDGETS.md) — Visual guide to every widget
-- [Porting from Gabagool](docs/PORTING_FROM_GABAGOOL.md) — Migration guide from Go to C
-- [Gabagool Parity v2.9.6](docs/GABAGOOL_PARITY_v2.9.6.md) — Feature parity matrix and backlog
+- [Getting Started](docs/GETTING_STARTED.md) - Step-by-step setup guide
+- [API Reference](docs/API.md) - Complete function/struct reference
+- [Demo Coverage](docs/DEMO_COVERAGE.md) - Demo-to-API coverage matrix
+- [Widget Catalog](docs/WIDGETS.md) - Visual guide to every widget
+- [Porting from Gabagool](docs/PORTING_FROM_GABAGOOL.md) - Migration guide from Go to C
+- [Gabagool Parity v2.9.6](docs/GABAGOOL_PARITY_v2.9.6.md) - Feature parity matrix and backlog
 
 ## License
 
-Catastrophe source code is MIT-licensed — see [LICENSE](LICENSE).
+Catastrophe source code is MIT-licensed - see [LICENSE](LICENSE).
 
 The bundled [res/font.ttf](res/font.ttf) is distributed separately under the SIL Open Font License 1.1. See [res/font.LICENSE.txt](res/font.LICENSE.txt).

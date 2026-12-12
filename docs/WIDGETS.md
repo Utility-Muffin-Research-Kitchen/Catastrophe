@@ -478,7 +478,7 @@ cat_show_help_overlay("Navigate with D-Pad.\nPress A to select.\nPress B to go b
 
 ## File Picker (`cat_file_picker`)
 
-Filesystem browser for selecting files or directories. Built on `cat_list()` — inherits all list navigation (scrolling, pill animation, L1/R1 letter-skip). Folders sort first and show a trailing `>` chevron; files show their uppercase extension. Supports inline folder creation via `cat_keyboard()` in directory-capable modes.
+Filesystem browser for selecting files or directories. Built on `cat_list()` - inherits all list navigation (scrolling, pill animation, L1/R1 letter-skip). Folders sort first and show a trailing `>` chevron; files show their uppercase extension. Supports inline folder creation via `cat_keyboard()` in directory-capable modes.
 
 ```
 ┌─────────────────────────────┐
@@ -498,9 +498,9 @@ Filesystem browser for selecting files or directories. Built on `cat_list()` —
 ```
 
 **Modes**:
-- `CAT_FILE_PICKER_FILES` — Only files are selectable (A on folder enters it)
-- `CAT_FILE_PICKER_DIRS` — Only directories are selectable (A enters, START selects current dir)
-- `CAT_FILE_PICKER_BOTH` — Files and directories are selectable
+- `CAT_FILE_PICKER_FILES` - Only files are selectable (A on folder enters it)
+- `CAT_FILE_PICKER_DIRS` - Only directories are selectable (A enters, START selects current dir)
+- `CAT_FILE_PICKER_BOTH` - Files and directories are selectable
 
 **Features**:
 - Folders first, then files, both alphabetically sorted (case-insensitive)
@@ -535,7 +535,7 @@ if (rc == CAT_OK) {
 
 ## Queue Viewer (`cat_queue_viewer`)
 
-Live-updating queue of background jobs with animated pill selection, filter cycling, and optional progress bars. The widget is a pure display layer — the caller supplies a thread-safe snapshot callback; all threading and job logic remain in the caller.
+Live-updating queue of background jobs with animated pill selection, filter cycling, and optional progress bars. The widget is a pure display layer - the caller supplies a thread-safe snapshot callback; all threading and job logic remain in the caller.
 
 ```
 ┌───────────────────────────────────────┐
@@ -632,7 +632,7 @@ cat_queue_opts opts = {
 cat_queue_viewer(&opts);
 ```
 
-**Snapshot contract**: `snapshot` is called every frame on the render thread. The callback must be safe to call concurrently with your worker threads — protect shared state with a mutex and copy into the caller-supplied `buf`.
+**Snapshot contract**: `snapshot` is called every frame on the render thread. The callback must be safe to call concurrently with your worker threads - protect shared state with a mutex and copy into the caller-supplied `buf`.
 
 **Cancelled downloads**: the widget is display-only. If your app supports cancellation, handle it in `on_cancel`, then update future snapshots to return `CAT_QUEUE_SKIPPED` with a status label such as `"CANCELLED"` for any unfinished items. The demo queue viewer shows this pattern.
 
@@ -716,11 +716,11 @@ cat_draw_list_pane(x, y, w, h, item_count, &ls, item_h, draw_item, ctx);
 ## Scroll View (`cat_draw_scroll_view`)
 
 A non-selectable vertical scroll container for content that is taller than its
-viewport — long text, info / credits lists, and the like. Unlike `cat_list` /
+viewport - long text, info / credits lists, and the like. Unlike `cat_list` /
 `cat_draw_list_pane` there is no cursor or selection, only a scroll offset.
 
 **Features**:
-- Caller-owned scroll state (`cat_scroll_state` — just a pixel offset)
+- Caller-owned scroll state (`cat_scroll_state` - just a pixel offset)
 - Clamps the offset to the viewport (`[0, content_height - h]`) and stores it
 - Reserves a scrollbar gutter so content never sits under the bar
 - Clips drawing to the rect and draws a scrollbar when the content overflows
@@ -734,7 +734,7 @@ cat_scroll_state_init(&sv);          /* once, e.g. when the screen opens */
 /* on input: */
 cat_scroll_state_move(&sv, +line_h); /* Down (-line_h for Up) */
 
-/* in render — draw_cb lays out the full content at (x, y); the view shifts y
+/* in render - draw_cb lays out the full content at (x, y); the view shifts y
    for the scroll offset and clips: */
 cat_draw_scroll_view(x, y, w, h, content_height, &sv, draw_cb, ctx);
 ```
