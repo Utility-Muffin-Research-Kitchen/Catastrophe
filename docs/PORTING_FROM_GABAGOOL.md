@@ -127,14 +127,12 @@ if (rc == CAT_OK) {
 }
 ```
 
-The keyboard now matches Gabagool's 5-row layout:
-- Row 0: Numbers 1-0 + backspace
-- Row 1: QWERTY (centered)
-- Row 2: ASDF + enter
-- Row 3: Shift + ZXCV + symbol toggle
-- Row 4: Space bar
+Catastrophe's general keyboard differs from Gabagool's staggered QWERTY rows. It is a straight grid, ten keys to a row:
+- Row 0: 1-0
+- Rows 1-3: a-j, k-t, u-z with `- _ . '`
+- Row 4: the space bar, full width
 
-**Button mapping** is Gabagool-compatible: B=backspace, X=space, Y=exit, Select=shift, Start=confirm, L1/R1=cursor, Menu=help.
+**Button mapping**: X (or Select) steps through abc, ABC and symbols, where Gabagool's X types a space and Select toggles shift; the space bar is a key. The rest match Gabagool: B=backspace, Y=exit, Start=confirm, L1/R1=cursor, Menu=help. The help text's first line is drawn as a title above the field.
 
 **URL Keyboard** supports configurable shortcuts:
 ```c

@@ -192,7 +192,7 @@ The **combo system** adds support for chords (simultaneous button presses like L
 |--------|----------|-------------|
 | List | `cat_list()` | Scrollable item list with selection, multi-select, reorder, trailing hints, optional hidden scrollbar |
 | Options List | `cat_options_list()` | Settings-style list with cycle/keyboard/click/color options |
-| Keyboard | `cat_keyboard()` | 5-row QWERTY keyboard (numbers, qwerty, asdf+enter, shift+zxcv+symbol, space) |
+| Keyboard | `cat_keyboard()` | Straight-grid keyboard (1-0, a-j, k-t, u-z, space) with X stepping through abc, ABC and symbols; the help text's first line is its title |
 | URL Keyboard | `cat_url_keyboard()` | Keyboard with configurable URL shortcuts, symbol alternates, and a `123` / `abc` number-symbol toggle |
 | Download Manager | `cat_download_manager()` | Multi-threaded file downloader with per-file progress bars (requires libcurl) |
 | Confirmation | `cat_confirmation()` | Modal message dialog |

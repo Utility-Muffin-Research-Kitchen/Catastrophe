@@ -1286,22 +1286,34 @@ int cat_url_keyboard(const char *initial_text, const char *help_text,
                     cat_url_keyboard_config *cfg, cat_keyboard_result *result);
 ```
 
-5-row on-screen keyboard matching Gabagool's layout:
-- **Row 0**: Numbers 1-0 + backspace (⌫, 2× width)
-- **Row 1**: QWERTY row (10 keys, centered)
-- **Row 2**: ASDF row (9 keys) + enter (↵, 1.5× width)
-- **Row 3**: Shift (⇧, 2× width) + ZXCV row (7 keys) + symbol toggle (#+=, 2× width)
-- **Row 4**: Space bar (8× width, centered)
+On-screen keyboard. The general layout is a straight grid, ten keys to a row,
+so Up and Down keep the column:
+- **Row 0**: 1-0, on every page
+- **Rows 1-3**: a-j, k-t, then u-z and `- _ . '`
+- **Row 4**: the space bar, the grid's full width
+
+X (or Select) steps through three pages: abc, ABC, then symbols:
+
+```
+! @ # $ % ^ & * ( )
+= + [ ] { } \ | / ~
+; : ' " , . < > ? `
+```
+
+With the letter pages' `-` and `_`, that is all of ASCII's punctuation. The
+footer shows X with the page it goes to next. Rows wrap, and columns wrap within
+a row. The numeric layout (`CAT_KB_NUMERIC`) is a 3×4 digit pad.
 
 **Parameters**:
 - `initial_text`: Pre-filled text shown in the input field on open (may be `NULL` for empty).
-- `help_text`: Text shown verbatim in the **Menu help overlay**. Pass `NULL` to use the built-in keyboard instructions. Do not pass a prompt string here — it is not displayed as an on-screen label.
+- `help_text`: Its first line is the title above the input field (`cat_keyboard` only; the URL keyboard has none), and the whole text is shown verbatim in the **Menu help overlay**. Start it with what is being typed ("Password for HomeWifi") and put control hints on the lines after. Pass `NULL` for no title and the built-in keyboard instructions in the overlay.
 
-**Button mapping** (Gabagool-compatible):
+**Button mapping**:
+- **A**: Type the selected key
 - **B**: Backspace
-- **X**: Space (general) / Toggle symbol alternates (URL)
+- **X**: Next page: abc, ABC, symbols (general) / Toggle symbol alternates (URL)
+- **Select**: Same as X (general) / Toggle shift (URL)
 - **Y**: Cancel without saving
-- **Select**: Toggle shift
 - **Start**: Confirm
 - **L1/R1**: Move text cursor left/right
 - **Menu**: Help overlay (shows `help_text` or built-in instructions when `help_text` is `NULL`)
@@ -1314,6 +1326,10 @@ int cat_url_keyboard(const char *initial_text, const char *help_text,
 - No space bar in URL mode
 
 **Layouts**: `CAT_KB_GENERAL`, `CAT_KB_URL`, `CAT_KB_NUMERIC`
+
+`cat_keyboard_ex()` takes the same arguments plus a backdrop texture drawn in
+place of the themed background. With a backdrop the keyboard draws no footer and
+no title, and on the numeric layout X cancels.
 
 **Result**: `cat_keyboard_result.text` (char[1024])
 
