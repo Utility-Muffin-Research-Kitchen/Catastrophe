@@ -1807,29 +1807,63 @@ static void cat__kb_draw_keys(const cat__kb_key_visual *keys, int count,
     }
 }
 
-/* 5-row general layout — 12-column virtual grid.
- * Row 0: 1-0 keys (10) + backspace (2 cols)
- * Row 1: qwertyuiop (10 cols, centered)
- * Row 2: asdfghjkl (9 cols) + enter (1.5 cols)
- * Row 3: shift (2 cols) + zxcvbnm (7 cols) + symbol (2 cols)
- * Row 4: space (8 cols, centered)
- */
+/* General layout: a straight grid, 10 keys to a row, so Up and Down keep the
+ * column and every key is a fixed number of presses from any other.
+ * Row 0:    1-0, on every page
+ * Rows 1-3: a-j, k-t, then u-z and - _ . ' (for names: "Spider-Man",
+ *           "Dr. Mario", "Link's", "user_name")
+ * Row 4:    the space bar, the grid's full width
+ * X (or Select) steps through three pages: abc, ABC, then symbols. The
+ * symbols page groups them by row: the shifted digits, math signs and
+ * bracket pairs, then punctuation. With the letter pages' - and _ that is
+ * all of ASCII's punctuation. The digits and the space bar stay put. B is
+ * backspace, Start confirms. */
+#define CAT__KB_GRID_COLS      10
+#define CAT__KB_GRID_CHAR_ROWS 4
+#define CAT__KB_GRID_PAGES     3
 
-/* Lower-case keys per row (NULL-terminated) */
+static const char *cat__kb_grid_pages[CAT__KB_GRID_PAGES]
+                                     [CAT__KB_GRID_CHAR_ROWS * CAT__KB_GRID_COLS] = {
+    {   /* abc */
+        "1","2","3","4","5","6","7","8","9","0",
+        "a","b","c","d","e","f","g","h","i","j",
+        "k","l","m","n","o","p","q","r","s","t",
+        "u","v","w","x","y","z","-","_",".","'",
+    },
+    {   /* ABC */
+        "1","2","3","4","5","6","7","8","9","0",
+        "A","B","C","D","E","F","G","H","I","J",
+        "K","L","M","N","O","P","Q","R","S","T",
+        "U","V","W","X","Y","Z","-","_",".","'",
+    },
+    {   /* symbols */
+        "1","2","3","4","5","6","7","8","9","0",
+        "!","@","#","$","%","^","&","*","(",")",
+        "=","+","[","]","{","}","\\","|","/","~",
+        ";",":","'","\"",",",".","<",">","?","`",
+    },
+};
+
+/* The footer's X label names the page X goes to next. */
+static const char *cat__kb_grid_next_page_label[CAT__KB_GRID_PAGES] = {
+    "ABC", "#+=", "abc",
+};
+
+/* The URL keyboard's rows (NULL-terminated), QWERTY and staggered. */
+
+/* Lower-case keys per row */
 static const char *cat__kb5_row0_lower[] = {"1","2","3","4","5","6","7","8","9","0", NULL};
 static const char *cat__kb5_row1_lower[] = {"q","w","e","r","t","y","u","i","o","p", NULL};
 static const char *cat__kb5_row2_lower[] = {"a","s","d","f","g","h","j","k","l", NULL};
 static const char *cat__kb5_row3_lower[] = {"z","x","c","v","b","n","m", NULL};
 
 /* Upper-case */
-static const char *cat__kb5_row0_upper[] = {"1","2","3","4","5","6","7","8","9","0", NULL};
 static const char *cat__kb5_row1_upper[] = {"Q","W","E","R","T","Y","U","I","O","P", NULL};
 static const char *cat__kb5_row2_upper[] = {"A","S","D","F","G","H","J","K","L", NULL};
 static const char *cat__kb5_row3_upper[] = {"Z","X","C","V","B","N","M", NULL};
 
 /* Symbols mode */
 static const char *cat__kb5_row0_sym[] = {"!","@","#","$","%","^","&","*","(",")", NULL};
-static const char *cat__kb5_row1_sym[] = {"`","~","[","]","\\","|","{","}",";",":", NULL};
 static const char *cat__kb5_row2_sym[] = {"'","\"","<",">","?","/","+","=","_", NULL};
 static const char *cat__kb5_row3_sym[] = {",",".","-","\xe2\x82\xac","\xc2\xa3","\xc2\xa5","\xc2\xa2", NULL};
 
@@ -1987,13 +2021,43 @@ static void cat__kb_move_cursor_right(const char *text, int *text_cursor) {
     cat_ui_feedback_emit(*text_cursor != before ? CAT_UI_MOVED : CAT_UI_EDGE);
 }
 
+/* The keyboard's title: the first line of its help text. Callers start that
+   text with what is being typed ("Password for <network>", "Search library")
+   and follow it with control hints, so the line names the field. */
+static void cat__kb_title_from_help(const char *help_text, char *title, int size) {
+    int n = 0;
+    title[0] = '\0';
+    if (!help_text || size <= 0) return;
+    while (help_text[n] && help_text[n] != '\n' && n < size - 1) n++;
+    memcpy(title, help_text, (size_t)n);
+    title[n] = '\0';
+    if (help_text[n] && help_text[n] != '\n')
+        title[cat__kb_utf8_clamp_boundary(title, n)] = '\0';   /* cut mid-character */
+}
+
+/* Draws the title centered in `max_w`, with "..." when it runs long. */
+static void cat__kb_draw_title(TTF_Font *font, const char *title, int y, int max_w,
+                               cat_draw_color color) {
+    if (!font || !title[0]) return;
+    int w = cat_measure_text_ellipsized(font, title, max_w);
+    cat_draw_text_ellipsized(font, title, (cat_get_screen_width() - w) / 2, y, color, max_w);
+}
+
+/* `next_page_label` adds X with the page it goes to; NULL leaves X out. */
+static void cat__kb_draw_footer_with(const char *next_page_label) {
+    cat_footer_item kb_footer[4];
+    int count = 0;
+    kb_footer[count++] = (cat_footer_item){ .button = CAT_BTN_Y, .label = "CANCEL" };
+    if (next_page_label)
+        kb_footer[count++] = (cat_footer_item){ .button = CAT_BTN_X, .label = next_page_label };
+    kb_footer[count++] = (cat_footer_item){ .button = CAT_BTN_MENU, .label = "HELP" };
+    kb_footer[count++] = (cat_footer_item){ .button = CAT_BTN_START, .label = "CONFIRM",
+                                            .is_confirm = true };
+    cat_draw_footer(kb_footer, count);
+}
+
 static void cat__kb_draw_footer(void) {
-    cat_footer_item kb_footer[] = {
-        { .button = CAT_BTN_Y,     .label = "CANCEL",  .is_confirm = false },
-        { .button = CAT_BTN_MENU,  .label = "HELP",    .is_confirm = false },
-        { .button = CAT_BTN_START, .label = "CONFIRM", .is_confirm = true  },
-    };
-    cat_draw_footer(kb_footer, (int)(sizeof(kb_footer) / sizeof(kb_footer[0])));
+    cat__kb_draw_footer_with(NULL);
 }
 
 /* Draw keyboard input text field content with horizontal scrolling.
@@ -2045,14 +2109,13 @@ static void cat__kb_draw_input_text(TTF_Font *font, cat_keyboard_result *result,
     }
 }
 
-/* Built-in keyboard help text matching Gabagool's instructions */
+/* Built-in help text for the general keyboard */
 static const char *cat__kb_help_default =
     "D-Pad: Navigate between keys\n"
     "A: Type the selected key\n"
     "B: Backspace\n"
-    "X: Space\n"
+    "X: Switch between abc, ABC and symbols\n"
     "L1 / R1: Move cursor within text\n"
-    "Select: Toggle Shift (uppercase/symbols)\n"
     "Y: Cancel without saving\n"
     "Start: Confirm input";
 
@@ -2079,9 +2142,10 @@ static const char *cat__kb_help_url =
    full-screen backdrop texture. When `backdrop` is non-NULL it is blitted to
    fill the screen each frame in place of the themed background — letting a
    caller (e.g. a Cover Flow launcher) show its own snapshot behind the keys.
-   A supplied backdrop also suppresses the control-hint footer and maps X to
-   cancel/back-out (the caller owns the chrome, and its users are expected to
-   know the controls — matching the host's overlay). cat_keyboard()
+   A supplied backdrop also suppresses the control-hint footer (the caller owns
+   the chrome, and its users are expected to know the controls). On the numeric
+   layout it maps X to cancel, matching the host's overlay; on the general
+   layout X switches pages there too, and Y cancels. cat_keyboard()
    below is a thin wrapper that passes backdrop = NULL, so every existing caller
    is byte-for-byte unchanged. */
 /* A blocking widget runs its own event loop, so the host's input dispatch never
@@ -2112,12 +2176,17 @@ static int cat__keyboard_ex_impl(const char *initial_text, const char *help_text
 
     TTF_Font *text_font    = cat_get_font(CAT_FONT_MEDIUM);
     TTF_Font *key_font     = cat_get_font(CAT_FONT_MEDIUM);   /* Gabagool: MediumFont for keys */
-    /* Special keys (⇧ ← ↵) use the glyph-complete symbol font, not the themed
-       family — lean fonts (Inter, Nunito, Lexend…) lack those symbols. */
-    TTF_Font *special_font = cat_get_symbol_font();
     if (!text_font || !key_font) return CAT_ERROR;
 
     bool is_numeric = (layout == CAT_KB_NUMERIC);
+
+    /* A title above the field, from the help text's first line. A caller that
+       brings its own backdrop owns the chrome, so it gets none. */
+    char title[256];
+    cat__kb_title_from_help(backdrop ? NULL : help_text, title, (int)sizeof(title));
+    TTF_Font *title_font = cat_get_font(CAT_FONT_LARGE);
+    if (!title_font) title_font = text_font;
+    int title_h = title[0] ? TTF_FontHeight(title_font) + CAT_S(6) : 0;
 
     /* ── Numeric keyboard (simple 3×4 grid) ── */
     if (is_numeric) {
@@ -2130,7 +2199,8 @@ static int cat__keyboard_ex_impl(const char *initial_text, const char *help_text
         int grid_w = kb_cols * (key_w + key_gap) - key_gap;
         int grid_x = (screen_w - grid_w) / 2;
         int grid_y = screen_h - (kb_rows * (key_h + key_gap)) - cat_get_footer_height();
-        int input_y = CAT_S(40), input_h = CAT_S(60), input_x = CAT_S(40);
+        int title_y = CAT_S(40);
+        int input_y = title_y + title_h, input_h = CAT_S(60), input_x = CAT_S(40);
         int input_w = screen_w - CAT_S(80);
         int cursor_x = 0, cursor_y = 0;
         int text_cursor = (int)strlen(result->text);
@@ -2179,6 +2249,7 @@ static int cat__keyboard_ex_impl(const char *initial_text, const char *help_text
 
             if (backdrop) SDL_RenderCopy(cat_get_renderer(), backdrop, NULL, NULL);
             else          cat_draw_background();
+            cat__kb_draw_title(title_font, title, title_y, input_w, theme->text);
             cat_draw_pill(input_x, input_y, input_w, input_h, theme->highlight);
             cat__kb_draw_input_text(text_font, result, text_cursor, &text_scroll,
                                    input_x, input_y, input_w, input_h,
@@ -2210,34 +2281,35 @@ static int cat__keyboard_ex_impl(const char *initial_text, const char *help_text
     }
 
     /* ═══════════════════════════════════════════════════════════════════════
-     * 5-Row General Keyboard (matches Gabagool)
+     * General Keyboard: a straight grid (see cat__kb_grid_pages)
      * ═══════════════════════════════════════════════════════════════════════ */
 
-    /* Keyboard occupies available space minus footer, text input = screen_h/10 */
+    /* Keyboard occupies available space minus footer and title, text input =
+       screen_h/10 */
     int footer_h = cat_get_footer_height();
-    int kb_area_h  = screen_h * 85 / 100 - footer_h;
+    int kb_area_h  = screen_h * 85 / 100 - footer_h - title_h;
     int input_h    = screen_h / 10;
-    int input_y    = (screen_h - kb_area_h - footer_h - input_h) / 2;
+    int input_y    = (screen_h - kb_area_h - footer_h - input_h - title_h) / 2 + title_h;
     int input_x    = CAT_S(40);
     int input_w    = screen_w - CAT_S(80);
 
-    /* 12-column grid, 5 key rows (footer handled separately) */
-    int grid_cols = 12;
-    int grid_rows_total = 5;
+    /* Four rows of characters, then the space bar */
+    const int cols      = CAT__KB_GRID_COLS;
+    const int space_row = CAT__KB_GRID_CHAR_ROWS;
+    const int row_count = CAT__KB_GRID_CHAR_ROWS + 1;
     int key_spacing = CAT_S(4);
-    int key_w = (screen_w - CAT_S(40) - key_spacing * (grid_cols - 1)) / grid_cols;
-    int key_h = (kb_area_h - key_spacing * (grid_rows_total - 1)) / grid_rows_total;
+    int key_w = (screen_w - CAT_S(40) - key_spacing * (cols - 1)) / cols;
+    int key_h = (kb_area_h - key_spacing * (row_count - 1)) / row_count;
     int key_r = CAT_S(6);
-
-    /* Grid top-left */
-    int grid_x = (screen_w - (grid_cols * (key_w + key_spacing) - key_spacing)) / 2;
+    int grid_w = cols * (key_w + key_spacing) - key_spacing;
+    int grid_x = (screen_w - grid_w) / 2;
     int grid_y = input_y + input_h + CAT_S(10);
 
-    /* State */
-    int cursor_row = 1;  /* Start on qwerty row */
+    /* State. cursor_col is kept on the space bar, so Up returns to the
+       column the cursor came down from. */
+    int cursor_row = 1;  /* start on a */
     int cursor_col = 0;
-    bool shift = false;
-    bool symbols = false;
+    int page = 0;        /* 0 abc, 1 ABC, 2 symbols */
     int text_cursor = (int)strlen(result->text);
     int text_scroll = 0;
     bool running = true;
@@ -2246,32 +2318,12 @@ static int cat__keyboard_ex_impl(const char *initial_text, const char *help_text
     uint32_t caret_blink = SDL_GetTicks();
     bool caret_visible = true;
 
-    /* Current key arrays per row */
-    #define CAT__KB5_ROW_COUNT 5
-
     while (running) {
         uint32_t now = SDL_GetTicks();
         if (now - caret_blink > 500) { caret_visible = !caret_visible; caret_blink = now; }
         cat_request_frame_in(500);
 
-        /* Build current row info from mode */
-        const char **r0 = symbols ? cat__kb5_row0_sym : (shift ? cat__kb5_row0_upper : cat__kb5_row0_lower);
-        const char **r1 = symbols ? cat__kb5_row1_sym : (shift ? cat__kb5_row1_upper : cat__kb5_row1_lower);
-        const char **r2 = symbols ? cat__kb5_row2_sym : (shift ? cat__kb5_row2_upper : cat__kb5_row2_lower);
-        const char **r3 = symbols ? cat__kb5_row3_sym : (shift ? cat__kb5_row3_upper : cat__kb5_row3_lower);
-
-        int r0n = cat__kb5_count(r0);  /* 10 */
-        int r1n = cat__kb5_count(r1);  /* 10 */
-        int r2n = cat__kb5_count(r2);  /* 9 */
-        int r3n = cat__kb5_count(r3);  /* 7 */
-
-        /* Effective navigation column limits per row:
-         * Row 0: 0..10 (10 chars + backspace at col 10)
-         * Row 1: 0..9  (10 chars)
-         * Row 2: 0..9  (9 chars + enter at col 9)
-         * Row 3: 0..8  (shift at 0, then 7 chars at 1..7, symbol at 8)
-         * Row 4: 0 only (space bar)  */
-        int row_max_col[CAT__KB5_ROW_COUNT] = {10, 9, 9, 8, 0};
+        const char *const *keys_on_page = cat__kb_grid_pages[page];
 
         /* Input */
         cat_input_event iev;
@@ -2279,85 +2331,58 @@ static int cat__keyboard_ex_impl(const char *initial_text, const char *help_text
             if (!iev.pressed) continue;
 
             switch (iev.button) {
-                /* Rows and columns both wrap, so key-to-key is always a move. */
+                /* Rows wrap, and columns wrap within a row, so key-to-key is
+                   always a move. The space bar is one key: Left and Right on
+                   it go nowhere. */
                 case CAT_BTN_UP:
-                    cursor_row = (cursor_row - 1 + CAT__KB5_ROW_COUNT) % CAT__KB5_ROW_COUNT;
-                    if (cursor_col > row_max_col[cursor_row])
-                        cursor_col = row_max_col[cursor_row];
+                    cursor_row = (cursor_row - 1 + row_count) % row_count;
                     cat_ui_feedback_emit(CAT_UI_MOVED);
                     break;
                 case CAT_BTN_DOWN:
-                    cursor_row = (cursor_row + 1) % CAT__KB5_ROW_COUNT;
-                    if (cursor_col > row_max_col[cursor_row])
-                        cursor_col = row_max_col[cursor_row];
+                    cursor_row = (cursor_row + 1) % row_count;
                     cat_ui_feedback_emit(CAT_UI_MOVED);
                     break;
                 case CAT_BTN_LEFT:
-                    cursor_col--;
-                    if (cursor_col < 0) cursor_col = row_max_col[cursor_row];
+                    if (cursor_row == space_row) {
+                        cat_ui_feedback_emit(CAT_UI_EDGE);
+                        break;
+                    }
+                    cursor_col = (cursor_col - 1 + cols) % cols;
                     cat_ui_feedback_emit(CAT_UI_MOVED);
                     break;
                 case CAT_BTN_RIGHT:
-                    cursor_col++;
-                    if (cursor_col > row_max_col[cursor_row]) cursor_col = 0;
+                    if (cursor_row == space_row) {
+                        cat_ui_feedback_emit(CAT_UI_EDGE);
+                        break;
+                    }
+                    cursor_col = (cursor_col + 1) % cols;
                     cat_ui_feedback_emit(CAT_UI_MOVED);
                     break;
 
-                case CAT_BTN_A: {
-                    /* Type the selected character or activate special key */
-                    if (cursor_row == 0) {
-                        if (cursor_col < r0n)
-                            cat__kb_insert(result, &text_cursor, r0[cursor_col]);
-                        else /* backspace */
-                            cat__kb_backspace(result, &text_cursor);
-                    } else if (cursor_row == 1) {
-                        if (cursor_col < r1n)
-                            cat__kb_insert(result, &text_cursor, r1[cursor_col]);
-                    } else if (cursor_row == 2) {
-                        if (cursor_col < r2n)
-                            cat__kb_insert(result, &text_cursor, r2[cursor_col]);
-                        else /* enter = confirm */
-                            return CAT_OK;
-                    } else if (cursor_row == 3) {
-                        if (cursor_col == 0) {
-                            /* shift */
-                            shift = !shift; symbols = false;
-                            cat_ui_feedback_emit(CAT_UI_ENTERED);
-                        } else if (cursor_col <= r3n) {
-                            cat__kb_insert(result, &text_cursor, r3[cursor_col - 1]);
-                        } else {
-                            /* symbol */
-                            symbols = !symbols; shift = false;
-                            cat_ui_feedback_emit(CAT_UI_ENTERED);
-                        }
-                    } else if (cursor_row == 4) {
-                        /* space bar */
+                case CAT_BTN_A:
+                    if (cursor_row == space_row)
                         cat__kb_insert(result, &text_cursor, " ");
-                    }
+                    else
+                        cat__kb_insert(result, &text_cursor,
+                                       keys_on_page[cursor_row * cols + cursor_col]);
                     break;
-                }
 
                 case CAT_BTN_B:
-                    /* Backspace (Gabagool mapping) */
                     cat__kb_backspace(result, &text_cursor);
                     break;
 
                 case CAT_BTN_X:
-                    /* Immersive (backdrop) mode: X backs out, matching the
-                       host's overlay. Otherwise it's Space (Gabagool mapping). */
-                    if (backdrop) return CAT_CANCELLED;
-                    cat__kb_insert(result, &text_cursor, " ");
+                case CAT_BTN_SELECT:
+                    /* The next page: abc, ABC, symbols, abc. Select did Shift
+                       before X did this, so it still does the same. */
+                    page = (page + 1) % CAT__KB_GRID_PAGES;
+                    keys_on_page = cat__kb_grid_pages[page];
+                    cat_ui_feedback_emit(CAT_UI_ENTERED);
                     break;
 
                 case CAT_BTN_Y:
-                    /* Exit without saving (Gabagool mapping) */
+                    /* Exit without saving */
                     return CAT_CANCELLED;
-
-                case CAT_BTN_SELECT:
-                    /* Toggle shift (Gabagool mapping) */
-                    shift = !shift; symbols = false;
-                    cat_ui_feedback_emit(CAT_UI_ENTERED);
-                    break;
 
                 case CAT_BTN_START:
                     /* Enter / confirm */
@@ -2394,125 +2419,43 @@ static int cat__keyboard_ex_impl(const char *initial_text, const char *help_text
         if (backdrop) SDL_RenderCopy(cat_get_renderer(), backdrop, NULL, NULL);
         else          cat_draw_background();
 
-        /* Text input field */
+        /* Title and text input field */
+        cat__kb_draw_title(title_font, title, input_y - title_h, input_w, theme->text);
         cat_draw_rounded_rect(input_x, input_y, input_w, input_h, CAT_S(8), theme->highlight);
         cat__kb_draw_input_text(text_font, result, text_cursor, &text_scroll,
                                input_x, input_y, input_w, input_h,
                                caret_visible, theme->highlighted_text);
 
         /* ── Key rendering ── */
-        cat_draw_color key_bg_normal  = theme->accent;
-        cat_draw_color key_bg_sel     = theme->highlight;
-        cat_draw_color key_fg_normal  = theme->hint;
-        cat_draw_color key_fg_sel     = theme->highlighted_text;
-        cat__kb_key_visual keys[48];
+        /* Each key's id is its row * 32 + column, and the space bar's is its
+           row's alone, so the focus moves only when the selected key does. */
+        cat__kb_key_visual keys[CAT__KB_GRID_CHAR_ROWS * CAT__KB_GRID_COLS + 1];
         int key_count = 0;
-
-        /* Collect the layout so backgrounds, moving focus, and fixed labels can
-           be painted in separate layers. */
-        #define CAT__KB_DRAW_KEY(px, py, pw, ph, plabel, is_sel, font_to_use) do { \
-            int _id = (is_sel) ? cursor_row * 32 + cursor_col : -key_count - 1; \
-            keys[key_count++] = (cat__kb_key_visual){ \
-                .id = _id, \
-                .x = (px), .y = (py), .w = (pw), .h = (ph), \
-                .radius = key_r, .label = (plabel), .font = (font_to_use), \
-            }; \
-        } while(0)
-
-        /* Row 0: numbers + backspace */
-        {
-            int row_y = grid_y;
-            int cx = grid_x;
-            for (int i = 0; i < r0n; i++) {
-                bool sel = (cursor_row == 0 && cursor_col == i);
-                CAT__KB_DRAW_KEY(cx, row_y, key_w, key_h, r0[i], sel, key_font);
-                cx += key_w + key_spacing;
-            }
-            /* Backspace — 2× width */
-            {
-                int bw = key_w * 2 + key_spacing;
-                bool sel = (cursor_row == 0 && cursor_col == r0n);
-                CAT__KB_DRAW_KEY(cx, row_y, bw, key_h, "\xe2\x86\x90", sel, special_font ? special_font : key_font); /* ← */
+        for (int row = 0; row < CAT__KB_GRID_CHAR_ROWS; row++) {
+            for (int col = 0; col < cols; col++) {
+                keys[key_count++] = (cat__kb_key_visual){
+                    .id = row * 32 + col,
+                    .x = grid_x + col * (key_w + key_spacing),
+                    .y = grid_y + row * (key_h + key_spacing),
+                    .w = key_w, .h = key_h, .radius = key_r,
+                    .label = keys_on_page[row * cols + col], .font = key_font,
+                };
             }
         }
+        keys[key_count++] = (cat__kb_key_visual){
+            .id = space_row * 32,
+            .x = grid_x, .y = grid_y + space_row * (key_h + key_spacing),
+            .w = grid_w, .h = key_h, .radius = key_r,
+            .space_indicator = true,
+        };
 
-        /* Row 1: qwertyuiop (centered) */
-        {
-            int row_y = grid_y + (key_h + key_spacing);
-            int row_w = r1n * (key_w + key_spacing) - key_spacing;
-            int cx = (screen_w - row_w) / 2;
-            for (int i = 0; i < r1n; i++) {
-                bool sel = (cursor_row == 1 && cursor_col == i);
-                CAT__KB_DRAW_KEY(cx, row_y, key_w, key_h, r1[i], sel, key_font);
-                cx += key_w + key_spacing;
-            }
-        }
+        int selected_id = cursor_row == space_row ? space_row * 32
+                                                  : cursor_row * 32 + cursor_col;
+        cat__kb_draw_keys(keys, key_count, selected_id, &focus_motion,
+                          theme->accent, theme->highlight,
+                          theme->hint, theme->highlighted_text);
 
-        /* Row 2: asdfghjkl + enter */
-        {
-            int row_y = grid_y + 2 * (key_h + key_spacing);
-            /* 9 keys + enter (1.5× width) */
-            int enter_w = key_w * 3 / 2 + key_spacing / 2;
-            int row_w = r2n * (key_w + key_spacing) + enter_w;
-            int cx = (screen_w - row_w) / 2;
-            for (int i = 0; i < r2n; i++) {
-                bool sel = (cursor_row == 2 && cursor_col == i);
-                CAT__KB_DRAW_KEY(cx, row_y, key_w, key_h, r2[i], sel, key_font);
-                cx += key_w + key_spacing;
-            }
-            /* Enter */
-            {
-                bool sel = (cursor_row == 2 && cursor_col == r2n);
-                CAT__KB_DRAW_KEY(cx, row_y, enter_w, key_h, "\xe2\x86\xb5", sel, special_font ? special_font : key_font); /* ↵ */
-            }
-        }
-
-        /* Row 3: shift + zxcvbnm + symbol */
-        {
-            int row_y = grid_y + 3 * (key_h + key_spacing);
-            int shift_w = key_w * 2 + key_spacing;
-            int sym_w   = key_w * 2 + key_spacing;
-            int row_w = shift_w + key_spacing + r3n * (key_w + key_spacing) - key_spacing + key_spacing + sym_w;
-            int cx = (screen_w - row_w) / 2;
-            /* Shift */
-            {
-                bool sel = (cursor_row == 3 && cursor_col == 0);
-                CAT__KB_DRAW_KEY(cx, row_y, shift_w, key_h, CAT__KB_SHIFT_LABEL, sel, special_font ? special_font : key_font);
-                cx += shift_w + key_spacing;
-            }
-            /* Character keys */
-            for (int i = 0; i < r3n; i++) {
-                bool sel = (cursor_row == 3 && cursor_col == i + 1);
-                CAT__KB_DRAW_KEY(cx, row_y, key_w, key_h, r3[i], sel, key_font);
-                cx += key_w + key_spacing;
-            }
-            /* Symbol toggle */
-            {
-                bool sel = (cursor_row == 3 && cursor_col == r3n + 1);
-                CAT__KB_DRAW_KEY(cx, row_y, sym_w, key_h, symbols ? "ABC" : "#+=", sel, key_font);
-            }
-        }
-
-        /* Row 4: space bar (8× width, centered) */
-        {
-            int row_y = grid_y + 4 * (key_h + key_spacing);
-            int space_w = key_w * 8 + key_spacing * 7;
-            int sx = (screen_w - space_w) / 2;
-            bool sel = (cursor_row == 4);
-            int id = sel ? cursor_row * 32 + cursor_col : -key_count - 1;
-            keys[key_count++] = (cat__kb_key_visual){
-                .id = id, .x = sx, .y = row_y, .w = space_w, .h = key_h,
-                .radius = key_r, .space_indicator = true,
-            };
-        }
-
-        #undef CAT__KB_DRAW_KEY
-
-        cat__kb_draw_keys(keys, key_count, cursor_row * 32 + cursor_col,
-                          &focus_motion, key_bg_normal, key_bg_sel,
-                          key_fg_normal, key_fg_sel);
-
-        if (!backdrop) cat__kb_draw_footer();
+        if (!backdrop) cat__kb_draw_footer_with(cat__kb_grid_next_page_label[page]);
 
         cat_present();
 

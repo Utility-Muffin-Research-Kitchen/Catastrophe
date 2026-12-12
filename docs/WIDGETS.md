@@ -176,40 +176,47 @@ cat_options_list(&opts, &result);
 
 ## Keyboard (`cat_keyboard`)
 
-5-row on-screen keyboard matching Gabagool's layout.
+On-screen keyboard. The general layout is a straight grid, ten keys to a row, so
+Up and Down keep the column.
 
 ```
 ┌───────────────────────────────────────┐
+│        Password for HomeWifi          │ ← Title: help_text's first line
 │  [ H e l l o _ ]                      │ ← Text field with cursor
 │                                       │
-│  1  2  3  4  5  6  7  8  9  0  [⌫]    │ ← Numbers + backspace
-│     q  w  e  r  t  y  u  i  o  p      │ ← QWERTY (centered)
-│     a  s  d  f  g  h  j  k  l  [↵]    │ ← ASDF + enter
-│  [⇧]  z  x  c  v  b  n  m  [#+=]      │ ← Shift + ZXCV + symbol
-│           [     space     ]           │ ← Space bar
+│  1  2  3  4  5  6  7  8  9  0         │ ← Digits, on every page
+│  a  b  c  d  e  f  g  h  i  j         │
+│  k  l  m  n  o  p  q  r  s  t         │
+│  u  v  w  x  y  z  -  _  .  '         │
+│  [           space             ]      │ ← Space bar, full width
 │                                       │
-│ [Y] Cancel  [MENU] Help  [START] Confirm│ ← Footer
+│ [Y] Cancel [X] ABC [MENU] Help [START] Confirm │ ← Footer
 └───────────────────────────────────────┘
 ```
 
+X steps through three pages: abc, ABC, then symbols, whose rows are
+`! @ # $ % ^ & * ( )`, `= + [ ] { } \ | / ~` and `; : ' " , . < > ?` plus the
+backtick. The footer's X names the page it goes to next. Rows wrap, and columns
+wrap within a row.
+
 **Layouts**: `CAT_KB_GENERAL`, `CAT_KB_URL`, `CAT_KB_NUMERIC`
 
-**Controls** (Gabagool-compatible):
+**Controls**:
 | Button | Action |
 |--------|--------|
 | D-Pad | Navigate keys |
-| A | Type selected key / activate special key |
+| A | Type the selected key |
 | B | Backspace |
-| X | Space (general) / Toggle URL shortcuts (URL mode) |
+| X | Next page: abc, ABC, symbols (general) / Toggle URL shortcuts (URL mode) |
 | Y | Cancel without saving |
-| Select | Toggle shift |
+| Select | Same as X (general) / Toggle shift (URL mode) |
 | Start | Confirm text |
 | L1 / R1 | Move text cursor left / right |
 | Menu | Show help overlay |
 
 **Text overflow**: When input text exceeds the field width, the field scrolls horizontally to keep the cursor visible.
 
-**`help_text`**: Content shown in the **Menu help overlay**. Pass `NULL` to use the built-in keyboard instructions. This is not an on-screen prompt — the string is shown verbatim in the overlay when the user presses Menu.
+**`help_text`**: Its first line is the title above the field, with "..." when it runs long, and the whole string is shown verbatim in the **Menu help overlay**. Start it with what is being typed and put control hints on the lines after. Pass `NULL` for no title and the built-in keyboard instructions in the overlay.
 
 **Usage**:
 ```c
