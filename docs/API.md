@@ -58,8 +58,8 @@ This reference documents the current Catastrophe headers in this repository.
 | `CAT_CANCELLED` | `-2` | User cancelled (pressed back) |
 | `CAT_REFERENCE_WIDTH` | `1024` | Reference width for scaling |
 | `CAT_SCALE_DAMPING` | `0.75f` | Damping for screens wider than reference |
-| `CAT_DS(base)` | — | Scale a pixel value by integer `device_scale` (2 or 3) |
-| `CAT_S(base)` | — | Scale a pixel value from reference to actual screen |
+| `CAT_DS(base)` | - | Scale a pixel value by integer `device_scale` (2 or 3) |
+| `CAT_S(base)` | - | Scale a pixel value from reference to actual screen |
 | `CAT_PLATFORM_NAME` | `"tg5040"`, `"mlp1"`, etc. | Compile-time platform identifier |
 | `CAT_PLATFORM_IS_DEVICE` | `0` or `1` | Whether building for a real device |
 | `CAT_ENABLE_CURL` | build define | Enables `cat_download_manager()` implementation |
@@ -810,10 +810,10 @@ Flush the entire texture cache and free all textures.
 
 The combo system detects two kinds of multi-button input:
 
-- **Chords** — multiple buttons pressed simultaneously (e.g. L1+R1 together)
-- **Sequences** — buttons pressed in a specific order (e.g. Up, Up, Down, Down)
+- **Chords** - multiple buttons pressed simultaneously (e.g. L1+R1 together)
+- **Sequences** - buttons pressed in a specific order (e.g. Up, Up, Down, Down)
 
-Combos do **not** suppress individual button events — `cat_poll_input()` still returns every press and release as normal.
+Combos do **not** suppress individual button events - `cat_poll_input()` still returns every press and release as normal.
 
 #### Types
 
@@ -855,7 +855,7 @@ until all buttons have been released and pressed again.
 
 #### `int cat_register_chord_ex(const char *id, cat_button *buttons, int count, uint32_t window_ms, cat_combo_callback on_trigger, cat_combo_callback on_release, void *userdata)`
 
-Like `cat_register_chord`, but also registers optional callbacks. `on_trigger` fires when the chord fires; `on_release` fires when any button is released. Either may be `NULL`. Callbacks fire synchronously before the event is enqueued, so polling still works alongside them — both are additive.
+Like `cat_register_chord`, but also registers optional callbacks. `on_trigger` fires when the chord fires; `on_release` fires when any button is released. Either may be `NULL`. Callbacks fire synchronously before the event is enqueued, so polling still works alongside them - both are additive.
 
 #### `int cat_register_sequence(const char *id, cat_button *buttons, int count, uint32_t timeout_ms, bool strict)`
 
@@ -868,7 +868,7 @@ Sequences only fire `triggered = true` events (no release event).
 
 #### `int cat_register_sequence_ex(const char *id, cat_button *buttons, int count, uint32_t timeout_ms, bool strict, cat_combo_callback on_trigger, void *userdata)`
 
-Like `cat_register_sequence`, but also registers an optional `on_trigger` callback. There is no `on_release` parameter for sequences — they are one-shot events with no release phase.
+Like `cat_register_sequence`, but also registers an optional `on_trigger` callback. There is no `on_release` parameter for sequences - they are one-shot events with no release phase.
 
 #### `void cat_unregister_combo(const char *id)`
 
@@ -881,9 +881,9 @@ Remove all registered combos and reset internal detection state.
 #### `bool cat_poll_combo(cat_combo_event *event)`
 
 Poll the combo event queue. Returns `true` if a combo event is available, filling `event` with:
-- `id` — the string identifier passed to `cat_register_chord()` or `cat_register_sequence()`
-- `triggered` — `true` when the combo fires, `false` when a chord is released
-- `type` — `CAT_COMBO_CHORD` or `CAT_COMBO_SEQUENCE`
+- `id` - the string identifier passed to `cat_register_chord()` or `cat_register_sequence()`
+- `triggered` - `true` when the combo fires, `false` when a chord is released
+- `type` - `CAT_COMBO_CHORD` or `CAT_COMBO_SEQUENCE`
 
 #### Limits
 
@@ -933,7 +933,7 @@ cat_register_chord_ex("shoulders", shoulders, 2, 150, on_trigger, on_release, NU
 cat_button uudd[] = { CAT_BTN_UP, CAT_BTN_UP, CAT_BTN_DOWN, CAT_BTN_DOWN };
 cat_register_sequence_ex("uudd", uudd, 4, 500, false, on_trigger, NULL);
 
-/* cat_poll_combo() still works — callbacks and polling are both active */
+/* cat_poll_combo() still works - callbacks and polling are both active */
 ```
 
 See `examples/combo/main.c` for a complete working example with both modes.
@@ -1004,7 +1004,7 @@ typedef enum {
     CAT_CPU_SPEED_DEFAULT     = 0, /* do not change (zero-init default) */
     CAT_CPU_SPEED_MENU,            /* light UI work  */
     CAT_CPU_SPEED_POWERSAVE,       /* battery saving  */
-    CAT_CPU_SPEED_NORMAL,          /* standard pak speed — recommended default */
+    CAT_CPU_SPEED_NORMAL,          /* standard pak speed - recommended default */
     CAT_CPU_SPEED_PERFORMANCE,     /* maximum speed  */
 } cat_cpu_speed;
 ```
@@ -1018,10 +1018,10 @@ Approximate frequencies per preset and platform:
 | `CAT_CPU_SPEED_NORMAL` | 1608 MHz | 1608 MHz | 1680 MHz |
 | `CAT_CPU_SPEED_PERFORMANCE` | 2000 MHz | 2000 MHz | 2160 MHz |
 
-`CAT_CPU_SPEED_NORMAL` is the recommended default for apps — it matches what the device's `launch.sh`
+`CAT_CPU_SPEED_NORMAL` is the recommended default for apps - it matches what the device's `launch.sh`
 sets before handing control to a pak binary.
 
-**`cat_config.cpu_speed`** — set this field in `cat_config` to apply a speed preset during
+**`cat_config.cpu_speed`** - set this field in `cat_config` to apply a speed preset during
 `cat_init()`. Zero (default struct value) leaves the CPU unchanged.
 
 ```c
@@ -1242,7 +1242,7 @@ When `return_on_option_change` is enabled, a successful Left/Right cycle on a st
 When `confirm_button` is set to `CAT_BTN_A`, A takes on a "confirm and exit" role across all item types:
 - **Standard items**: A confirms immediately (use Left/Right to change values).
 - **Keyboard/Color picker items**: A opens the sub-editor; confirming inside it also exits the options list with `CAT_ACTION_CONFIRMED`. Cancelling the sub-editor returns to the list.
-- **Clickable items**: Unchanged — A exits with `CAT_ACTION_SELECTED`.
+- **Clickable items**: Unchanged - A exits with `CAT_ACTION_SELECTED`.
 When option storage is malformed (`options == NULL` or out-of-range `selected_option`), Catastrophe safely clamps/ignores the invalid value instead of dereferencing invalid memory.
 Long labels and option values are ellipsized as needed to keep the left label and right value area from overlapping on narrow screens. `CAT_OPT_CLICKABLE` rows render their trailing `>` in both focused and unfocused states.
 
@@ -1286,22 +1286,34 @@ int cat_url_keyboard(const char *initial_text, const char *help_text,
                     cat_url_keyboard_config *cfg, cat_keyboard_result *result);
 ```
 
-5-row on-screen keyboard matching Gabagool's layout:
-- **Row 0**: Numbers 1-0 + backspace (⌫, 2× width)
-- **Row 1**: QWERTY row (10 keys, centered)
-- **Row 2**: ASDF row (9 keys) + enter (↵, 1.5× width)
-- **Row 3**: Shift (⇧, 2× width) + ZXCV row (7 keys) + symbol toggle (#+=, 2× width)
-- **Row 4**: Space bar (8× width, centered)
+On-screen keyboard. The general layout is a straight grid, ten keys to a row,
+so Up and Down keep the column:
+- **Row 0**: 1-0, on every page
+- **Rows 1-3**: a-j, k-t, then u-z and `- _ . '`
+- **Row 4**: the space bar, the grid's full width
+
+X (or Select) steps through three pages: abc, ABC, then symbols:
+
+```
+! @ # $ % ^ & * ( )
+= + [ ] { } \ | / ~
+; : ' " , . < > ? `
+```
+
+With the letter pages' `-` and `_`, that is all of ASCII's punctuation. The
+footer shows X with the page it goes to next. Rows wrap, and columns wrap within
+a row. The numeric layout (`CAT_KB_NUMERIC`) is a 3×4 digit pad.
 
 **Parameters**:
 - `initial_text`: Pre-filled text shown in the input field on open (may be `NULL` for empty).
-- `help_text`: Text shown verbatim in the **Menu help overlay**. Pass `NULL` to use the built-in keyboard instructions. Do not pass a prompt string here — it is not displayed as an on-screen label.
+- `help_text`: Its first line is the title above the input field (`cat_keyboard` only; the URL keyboard has none), and the whole text is shown verbatim in the **Menu help overlay**. Start it with what is being typed ("Password for HomeWifi") and put control hints on the lines after. Pass `NULL` for no title and the built-in keyboard instructions in the overlay.
 
-**Button mapping** (Gabagool-compatible):
+**Button mapping**:
+- **A**: Type the selected key
 - **B**: Backspace
-- **X**: Space (general) / Toggle symbol alternates (URL)
+- **X**: Next page: abc, ABC, symbols (general) / Toggle symbol alternates (URL)
+- **Select**: Same as X (general) / Toggle shift (URL)
 - **Y**: Cancel without saving
-- **Select**: Toggle shift
 - **Start**: Confirm
 - **L1/R1**: Move text cursor left/right
 - **Menu**: Help overlay (shows `help_text` or built-in instructions when `help_text` is `NULL`)
@@ -1314,6 +1326,10 @@ int cat_url_keyboard(const char *initial_text, const char *help_text,
 - No space bar in URL mode
 
 **Layouts**: `CAT_KB_GENERAL`, `CAT_KB_URL`, `CAT_KB_NUMERIC`
+
+`cat_keyboard_ex()` takes the same arguments plus a backdrop texture drawn in
+place of the themed background. With a backdrop the keyboard draws no footer and
+no title, and on the numeric layout X cancels.
 
 **Result**: `cat_keyboard_result.text` (char[1024])
 
@@ -1420,7 +1436,7 @@ typedef struct {
 int cat_queue_viewer(const cat_queue_opts *opts);
 ```
 
-Live-updating, filterable display for background job queues. The widget polls a caller-supplied snapshot callback each frame — all threading stays in the caller.
+Live-updating, filterable display for background job queues. The widget polls a caller-supplied snapshot callback each frame - all threading stays in the caller.
 
 **Features**:
 - Animated pill selection (same as list widget)
