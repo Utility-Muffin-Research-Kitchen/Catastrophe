@@ -810,7 +810,7 @@ typedef struct {
 
 /* Tracked input device; gc set => opened via SDL_GameControllerOpen and the
    underlying joystick is owned by it, joy set without gc => raw SDL joystick
-   (e.g. the virtual Loong pad) using the platform button map. */
+   (e.g. the virtual Leaf Gamepad) using the platform button map. */
 typedef struct {
     SDL_JoystickID      id;   /* -1 = empty slot */
     SDL_GameController *gc;
@@ -1562,16 +1562,22 @@ static const char *cat__system_path(char *buf, size_t buf_size) {
     const char *path = cat__env_nonempty("SYSTEM_PATH");
     if (path) return path;
 
+#if defined(CAT__LEAF_DEVICE)
     const char *sdcard = cat__sdcard_path();
     if (!sdcard || !buf || buf_size == 0) return NULL;
-#if defined(CAT__LEAF_DEVICE)
-    snprintf(buf, buf_size, "%s/UMRK/%s", sdcard, CAT_PLATFORM_NAME);
-#elif CAT_PLATFORM_IS_DEVICE
-    snprintf(buf, buf_size, "%s/.system/%s", sdcard, CAT_PLATFORM_NAME);
-#else
-    snprintf(buf, buf_size, "%s/UMRK/%s", sdcard, CAT_PLATFORM_NAME);
-#endif
+    int n = snprintf(buf, buf_size, "%s/.system/leaf/platforms/%s", sdcard, CAT_PLATFORM_NAME);
+    if (n < 0 || (size_t)n >= buf_size) return NULL;
     return buf;
+#elif CAT_PLATFORM_IS_DEVICE
+    const char *sdcard = cat__sdcard_path();
+    if (!sdcard || !buf || buf_size == 0) return NULL;
+    snprintf(buf, buf_size, "%s/.system/%s", sdcard, CAT_PLATFORM_NAME);
+    return buf;
+#else
+    (void)buf;
+    (void)buf_size;
+    return NULL;
+#endif
 }
 
 static const char *cat__launcher_path(char *buf, size_t buf_size) CAT__MAYBE_UNUSED;
@@ -1579,15 +1585,16 @@ static const char *cat__launcher_path(char *buf, size_t buf_size) {
     const char *path = cat__env_nonempty("UMRK_LAUNCHER_PATH");
     if (path) return path;
 
-    const char *sdcard = cat__sdcard_path();
-    if (!sdcard || !buf || buf_size == 0) return NULL;
 #if defined(CAT__LEAF_DEVICE)
-    snprintf(buf, buf_size, "%s/umrk-launcher", sdcard);
-#else
-    const char *system_path = cat__system_path(buf, buf_size);
-    return system_path;
-#endif
+    char system_buf[PATH_MAX];
+    const char *system_path = cat__system_path(system_buf, sizeof(system_buf));
+    if (!system_path || !buf || buf_size == 0) return NULL;
+    int n = snprintf(buf, buf_size, "%s/launcher", system_path);
+    if (n < 0 || (size_t)n >= buf_size) return NULL;
     return buf;
+#else
+    return cat__system_path(buf, buf_size);
+#endif
 }
 
 static const char *cat__userdata_path(char *buf, size_t buf_size) CAT__MAYBE_UNUSED;
@@ -1683,11 +1690,9 @@ static const char *cat__font_search_paths[] = {
 #define CAT__JOY_AXIS_L2     2   /* ABS_Z   */
 #define CAT__JOY_AXIS_R2     5   /* ABS_RZ  */
 
-/* MLP1 Loong Gamepad raw SDL joystick button mapping.
- * Captured on stockOS via evtest /dev/input/event4 on 2026-05-23. SDL raw
- * joystick button indices follow the exposed Linux BTN_* order. xylem's
- * "Leaf Gamepad" declares the same buttons in the same order, so these hold
- * for it too. */
+/* Leaf Gamepad raw SDL joystick button mapping (Jawaka's leaf_gamepad.h).
+ * SDL raw joystick button indices follow the exposed Linux BTN_* order;
+ * face buttons keep their physical positions (A is BTN_EAST, B is BTN_SOUTH). */
 #define CAT__MLP1_BTN_A       1   /* physical A: BTN_EAST  */
 #define CAT__MLP1_BTN_B       0   /* physical B: BTN_SOUTH */
 #define CAT__MLP1_BTN_X       2   /* physical X: BTN_NORTH */
@@ -3710,10 +3715,10 @@ static void cat__set_axis_direction_x(int dir, uint32_t now) {
  * Tracks every opened joystick/controller by SDL instance id so any connected
  * pad can drive the focused view. Pads SDL recognises as game controllers
  * (SDL_IsGameController, e.g. Bluetooth Xbox pads) are opened via
- * SDL_GameControllerOpen and use the canonical mapping; the built-in pad,
- * Jawaka's virtual "Loong Gamepad" clone and xylem's "Leaf Gamepad" stay on
- * the raw platform map even though SDL recognises them, because SDL's mapping
- * reports their face buttons swapped relative to the hardware. */
+ * SDL_GameControllerOpen and use the canonical mapping; xylem's virtual
+ * "Leaf Gamepad" stays on the raw platform map even if SDL recognises it,
+ * because SDL's auto-mapping reports its face buttons swapped relative to the
+ * hardware. */
 
 static int cat__pad_find(SDL_JoystickID id) {
     for (int i = 0; i < CAT__MAX_PADS; i++) {
@@ -3733,27 +3738,16 @@ static bool cat__pad_is_controller(SDL_JoystickID id) {
     return i >= 0 && cat__g.pads[i].gc != NULL;
 }
 
-/* The built-in pad and Jawaka's calibrated uinput clone of it share this
- * name. SDL carries a built-in controller mapping for it, but that mapping
- * disagrees with the hardware: the device reports Xbox-style button indices
- * while its face buttons sit in the Nintendo positions (A is East). The
- * platform raw map already encodes that layout, so this pad stays off the
- * GameController path no matter what SDL_IsGameController claims — otherwise
- * A and B come back swapped throughout the UI. */
-#define CAT__BUILTIN_PAD_NAME "Loong Gamepad"
-
 /* xylem's virtual pad (Jawaka's leaf_gamepad.h): one identity on every
- * board, with the same buttons at the same raw indices as the Loong Gamepad
- * (CAT__MLP1_BTN_*: face buttons by position, A is BTN_EAST), the d-pad as
- * hat 0 and the stick as axes 0 and 1. SDL has no mapping for it, and its
- * Linux auto-mapping would take BTN_SOUTH for A, so it stays on the raw map
- * too. */
+ * board, with buttons at the raw indices in CAT__MLP1_BTN_* (face buttons
+ * by position, A is BTN_EAST), the d-pad as hat 0, and the stick as axes 0
+ * and 1. SDL's Linux auto-mapping would take BTN_SOUTH for A, so it stays
+ * on the raw platform map. */
 #define CAT__LEAF_PAD_NAME "Leaf Gamepad"
 
 static bool cat__pad_prefers_raw_map(int device_index) {
     const char *name = SDL_JoystickNameForIndex(device_index);
-    return name && (SDL_strcmp(name, CAT__BUILTIN_PAD_NAME) == 0 ||
-                    SDL_strcmp(name, CAT__LEAF_PAD_NAME) == 0);
+    return name && SDL_strcmp(name, CAT__LEAF_PAD_NAME) == 0;
 }
 
 /* Register an SDL joystick device (device index, not instance id). */
@@ -3971,9 +3965,9 @@ static void cat__handle_sdl_event(SDL_Event *ev, uint32_t now) {
         case SDL_JOYDEVICEADDED:
             /* Controller-recognised pads are opened by CONTROLLERDEVICEADDED
              * (fired right after); open everything else as a raw joystick so
-             * the existing platform map keeps working for it. The built-in pad
-             * is claimed here even though SDL recognises it, because it stays
-             * on the platform map either way and registering twice is a no-op. */
+             * the existing platform map keeps working for it. The Leaf Gamepad
+             * is claimed here even if SDL recognises it, because it stays on
+             * the platform map either way and registering twice is a no-op. */
             if (!SDL_IsGameController(ev->jdevice.which) ||
                 cat__pad_prefers_raw_map(ev->jdevice.which)) {
                 cat__pad_add_index(ev->jdevice.which);
@@ -6200,15 +6194,9 @@ static int cat__get_battery_percent(void) {
     }
 #if CAT_PLATFORM_IS_DEVICE
     int cap;
-    #if defined(PLATFORM_MY355) || defined(PLATFORM_MLP1)
+    #if defined(PLATFORM_MY355)
     cap = cat__read_sysfs_int("/sys/class/power_supply/battery/capacity");
-    #if defined(PLATFORM_MLP1)
-    /* The MLP1 on a mainline kernel (xylem) names its fuel gauge after the
-       PMIC, as the RG DS Plus does; read only when stock's is absent. */
-    if (cap < 0)
-        cap = cat__read_sysfs_int("/sys/class/power_supply/rk817-battery/capacity");
-    #endif
-    #elif defined(PLATFORM_RGDSPLUS)
+    #elif defined(CAT__LEAF_DEVICE)
     cap = cat__read_sysfs_int("/sys/class/power_supply/rk817-battery/capacity");
     #else /* tg5040, tg5050 */
     cap = cat__read_sysfs_int("/sys/class/power_supply/axp2202-battery/capacity");
@@ -6229,27 +6217,18 @@ static bool cat__is_charging(void) {
         }
     }
 #if CAT_PLATFORM_IS_DEVICE
-    int charger, ttf;
-    #if defined(PLATFORM_MLP1)
-    charger = cat__read_sysfs_int("/sys/class/power_supply/ac/online");
-    if (charger != 1)
-        charger = cat__read_sysfs_int("/sys/class/power_supply/usb/online");
-    /* Mainline (xylem) has neither supply, only the PMIC's charger. Read
-       only when stock's are absent, not when they say "not charging". */
-    if (charger < 0)
-        charger = cat__read_sysfs_int("/sys/class/power_supply/rk817-charger/online");
-    return charger == 1;
-    #elif defined(PLATFORM_RGDSPLUS)
-    charger = cat__read_sysfs_int("/sys/class/power_supply/rk817-charger/online");
+    #if defined(CAT__LEAF_DEVICE)
+    int charger = cat__read_sysfs_int("/sys/class/power_supply/rk817-charger/online");
     return charger == 1;
     #elif defined(PLATFORM_MY355)
-    charger = cat__read_sysfs_int("/sys/class/power_supply/ac/online");
-    ttf     = cat__read_sysfs_int("/sys/class/power_supply/battery/time_to_full_now");
-    #else
-    charger = cat__read_sysfs_int("/sys/class/power_supply/axp2202-usb/online");
-    ttf     = cat__read_sysfs_int("/sys/class/power_supply/axp2202-battery/time_to_full_now");
-    #endif
+    int charger = cat__read_sysfs_int("/sys/class/power_supply/ac/online");
+    int ttf     = cat__read_sysfs_int("/sys/class/power_supply/battery/time_to_full_now");
     return (charger == 1) && (ttf > 0);
+    #else
+    int charger = cat__read_sysfs_int("/sys/class/power_supply/axp2202-usb/online");
+    int ttf     = cat__read_sysfs_int("/sys/class/power_supply/axp2202-battery/time_to_full_now");
+    return (charger == 1) && (ttf > 0);
+    #endif
 #else
     int charging = 0;
     return cat__env_parse_int("CAT_PREVIEW_CHARGING", &charging) && charging != 0;
@@ -6819,8 +6798,7 @@ static inline cat__status_bar_layout cat__resolve_status_bar_layout(const cat_st
 static int cat__battery_level_text(char *buf, size_t n) {
     int bat = cat__get_battery_percent();
     if (bat < 0) { if (n) buf[0] = '\0'; return -1; }
-    /* Already 0..100; bounded here too so GCC sees "100%" fits once the
-       MLP1's second sysfs read hides the range (-Wformat-truncation). */
+    /* Already 0..100; bounded here too so GCC sees "100%" fits (-Wformat-truncation). */
     if (bat > 100) bat = 100;
     snprintf(buf, n, "%d%%", bat);
     return bat;
@@ -8040,9 +8018,9 @@ static void cat__input_backend_init(void) {
 
     /* Open all input devices. SDL-recognised controllers are opened via
      * SDL_GameControllerOpen and use the canonical mapping; everything else
-     * (notably the virtual Loong pad on MLP1) is opened raw and keeps the
-     * existing platform mapping. cat__pad_add_index() handles both. Hotplug is
-     * handled at runtime via SDL_(CONTROLLER|JOY)DEVICEADDED/REMOVED. */
+     * (notably the virtual Leaf Gamepad on Leaf devices) is opened raw and
+     * keeps the existing platform mapping. cat__pad_add_index() handles both.
+     * Hotplug is handled at runtime via SDL_(CONTROLLER|JOY)DEVICEADDED/REMOVED. */
     int num_joy = SDL_NumJoysticks();
     if (num_joy > CAT__MAX_PADS) num_joy = CAT__MAX_PADS;
     for (int i = 0; i < num_joy; i++) {
@@ -8401,7 +8379,7 @@ int cat_init(cat_config *cfg) {
 
     /* Always start the power-button handler on supported device ports. */
     #if defined(CAT__LEAF_DEVICE)
-    cat_log("Power handler: disabled on " CAT__LEAF_BOARD " pending stock-service audit");
+    cat_log("Power handler: disabled on " CAT__LEAF_BOARD " (managed by host)");
     #else
     cat_set_power_handler(true);
     #endif

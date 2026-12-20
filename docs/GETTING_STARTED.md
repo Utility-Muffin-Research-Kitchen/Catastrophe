@@ -283,14 +283,15 @@ product build system. That selects:
 
 - `CAT_PLATFORM_NAME` = `"mlp1"` and `CAT_PLATFORM_IS_DEVICE` = `1`
 - default SD root `/mnt/sdcard`
-- launcher assets/themes/fonts under `/mnt/sdcard/umrk-launcher`
+- launcher assets/themes/fonts under `/mnt/sdcard/.system/leaf/platforms/mlp1/launcher`
 - user state under `/mnt/sdcard/.userdata/mlp1`
 - device metrics with scale `2`, padding `10`, and `960x720` fullscreen fallback
-- MLP1 raw joystick mapping, including `CAT_BTN_STICK` for the stick click
+- Leaf Gamepad raw joystick mapping, including `CAT_BTN_STICK` for the stick click
 
-The MLP1 power handler is intentionally disabled in Catastrophe pending a stock
-service audit. Use platform services from the host launcher/daemon if the app
-needs power, battery, charging, Wi-Fi, or fan state supplied externally.
+The MLP1 power handler is intentionally disabled in Catastrophe because power
+management is handled by the host launcher/daemon. Use platform services from
+the host launcher/daemon if the app needs power, battery, charging, Wi-Fi, or
+fan state supplied externally.
 
 ## Step 5: Create the Launch Script
 
