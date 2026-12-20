@@ -176,13 +176,13 @@ inherit the active theme, font, status-bar, and hint preferences. You can
 override the accent color at init via `cat_config.primary_color_hex`.
 
 On MLP1, the default SD root is `/mnt/sdcard`. When environment overrides are
-not set, Catastrophe looks under `/mnt/sdcard/umrk-launcher` for launcher
-assets, fonts, and themes, and under `/mnt/sdcard/.userdata/mlp1` for user
-state.
+not set, Catastrophe looks under `/mnt/sdcard/.system/leaf/platforms/mlp1/launcher`
+for launcher assets, fonts, and themes, and under `/mnt/sdcard/.userdata/mlp1`
+for user state.
 
 ### Input
 
-Catastrophe abstracts all input sources into a unified virtual button system (`CAT_BTN_*`). On desktop (macOS, Linux, or Windows) and recognised gamepads it uses the SDL GameController API; on TrimUI devices it reads raw joystick events; on MLP1 it uses the Loong gamepad raw joystick mapping; and on the Miyoo Flip (my355) it maps hardware-specific keyboard scancodes. Directional buttons auto-repeat with configurable delay/rate. Miyoo Flip builds also use a higher analog deadzone than other targets to reduce accidental horizontal movement from the thumbstick. MLP1 exposes the analog-stick click as `CAT_BTN_STICK`.
+Catastrophe abstracts all input sources into a unified virtual button system (`CAT_BTN_*`). On desktop (macOS, Linux, or Windows) and recognised gamepads it uses the SDL GameController API; on TrimUI devices it reads raw joystick events; on MLP1 it uses the Leaf Gamepad raw joystick mapping; and on the Miyoo Flip (my355) it maps hardware-specific keyboard scancodes. Directional buttons auto-repeat with configurable delay/rate. Miyoo Flip builds also use a higher analog deadzone than other targets to reduce accidental horizontal movement from the thumbstick. MLP1 exposes the analog-stick click as `CAT_BTN_STICK`.
 
 The **combo system** adds support for chords (simultaneous button presses like L1+R1) and sequences (ordered presses like Up, Up, Down, Down). Register combos with `cat_register_chord()` / `cat_register_sequence()` and poll for events with `cat_poll_combo()`. See `examples/combo/` and the [API reference](docs/API.md#combos) for details.
 

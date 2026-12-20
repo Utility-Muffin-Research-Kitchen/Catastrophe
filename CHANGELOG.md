@@ -65,6 +65,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **No present while rendering offscreen** (`catastrophe.h`): `cat_present()` is skipped while drawing into an offscreen render target (e.g. a tab-slide snapshot), avoiding a stray flip mid-composite.
 - **Keyboard symbol glyphs** (`catastrophe.h`): the on-screen keyboard's special keys (shift, enter, arrows) render from a glyph-complete symbol font so they no longer show as tofu in themed UI fonts that lack those code points.
 
+### Removed
+
+- **Stock LoongOS MLP1 fallbacks** (`catastrophe.h`, `README.md`, `docs/GETTING_STARTED.md`, `docs/API.md`): removed `"Loong Gamepad"` raw-map matching (keeping `"Leaf Gamepad"`), stock `/sys/class/power_supply/{battery,ac,usb}` probes ahead of mainline `rk817-battery` / `rk817-charger`, and pre-`.system/leaf` `UMRK/` / `umrk-launcher` path fallbacks.
+
 ## [v1.1.0] - 2026-03-30
 
 ### Added

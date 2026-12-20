@@ -74,9 +74,9 @@ This reference documents the current Catastrophe headers in this repository.
 | `CAT_MAX_LOG_LEN` | `2048` | Max log message length |
 
 Device defaults differ by platform. MLP1 uses `/mnt/sdcard` as the default SD
-root, `/mnt/sdcard/umrk-launcher` for launcher assets/themes/fonts, and
-`/mnt/sdcard/.userdata/mlp1` for user state when environment overrides are not
-set.
+root, `/mnt/sdcard/.system/leaf/platforms/mlp1/launcher` for launcher
+assets/themes/fonts, and `/mnt/sdcard/.userdata/mlp1` for user state when
+environment overrides are not set.
 
 ### Types & Enums
 
@@ -92,7 +92,7 @@ CAT_BTN_START, CAT_BTN_SELECT, CAT_BTN_MENU, CAT_BTN_POWER,
 CAT_BTN_QUIT, CAT_BTN_STICK
 ```
 
-`CAT_BTN_STICK` is the analog-stick click. On MLP1 it maps to the Loong gamepad
+`CAT_BTN_STICK` is the analog-stick click. On MLP1 it maps to the Leaf Gamepad
 `BTN_THUMBL` input.
 
 #### `cat_font_tier`
@@ -300,7 +300,7 @@ On MLP1, `CAT_ENV=DEV` / `ENVIRONMENT=DEV` still forces windowed/dev mode.
 Outside dev mode, MLP1 uses native display detection when available and falls
 back to `960x720`, overridable via `CAT_WINDOW_WIDTH` / `CAT_WINDOW_HEIGHT`.
 
-On my355 device builds, raw power handling listens for `KEY_POWER` from Linux input devices. A short press triggers suspend, and a long press (>= 1000ms) triggers shutdown orchestration (`/tmp/poweroff`). Suspend first attempts `echo mem > /sys/power/state` and falls back to `echo freeze > /sys/power/state` if needed. After resume, power-key events are ignored for 1000ms to avoid immediate re-suspend from wake events. On MLP1, the power handler is disabled pending a stock-service audit.
+On my355 device builds, raw power handling listens for `KEY_POWER` from Linux input devices. A short press triggers suspend, and a long press (>= 1000ms) triggers shutdown orchestration (`/tmp/poweroff`). Suspend first attempts `echo mem > /sys/power/state` and falls back to `echo freeze > /sys/power/state` if needed. After resume, power-key events are ignored for 1000ms to avoid immediate re-suspend from wake events. On MLP1, the power handler is disabled because power management is handled by the host launcher/daemon.
 
 Returns `CAT_OK` on success, `CAT_ERROR` on failure.
 
@@ -405,8 +405,8 @@ int    cat_theme_state_save(const char *theme_name);
 `cat_stylesheet_load_theme()` searches `$CAT_THEMES_DIR`, bundled `res/themes`,
 the checked-out `themes/Allium-Themes/Themes` tree, and platform runtime theme
 paths. On MLP1, the platform theme path is
-`/mnt/sdcard/umrk-launcher/res/themes` unless `UMRK_LAUNCHER_PATH` overrides
-the launcher root. `cat_stylesheet_apply()` stores the active stylesheet,
+`/mnt/sdcard/.system/leaf/platforms/mlp1/launcher/res/themes` unless
+`UMRK_LAUNCHER_PATH` overrides the launcher root. `cat_stylesheet_apply()` stores the active stylesheet,
 updates the runtime `cat_theme`, reloads fonts/backgrounds as needed, and makes
 `cat_get_stylesheet()` reflect the new state.
 
@@ -437,7 +437,7 @@ font fails.
 
 Reload all font tiers from `font_path`, or from the normal font search chain
 when `font_path` is `NULL`. The MLP1 fallback chain checks launcher fonts under
-`/mnt/sdcard/umrk-launcher/res/` before the system DejaVu path.
+`/mnt/sdcard/.system/leaf/platforms/mlp1/launcher/res/` before the system DejaVu path.
 
 ### Input
 
@@ -448,7 +448,7 @@ Poll for the next input event. Returns `true` if an event was available.
 Handles SDL event processing internally: keyboard events, raw joystick
 buttons/axes/hats (TrimUI and MLP1), SDL GameController buttons/axes (desktop +
 recognised gamepads), platform-specific scancodes (my355), power/quit events,
-and directional repeat. MLP1 uses its own Loong gamepad raw button mapping and
+and directional repeat. MLP1 uses the Leaf Gamepad raw button mapping and
 maps the stick click to `CAT_BTN_STICK`.
 
 #### `void cat_flip_face_buttons(bool flip)`
@@ -988,8 +988,9 @@ Enable or disable the background power button handler. On supported device
 ports, this listens for `KEY_POWER` from Linux input devices: a short press
 triggers suspend, and a long press (>= 1s) triggers shutdown. Enabled
 automatically by `cat_init()` on supported device builds. On MLP1, the handler
-is disabled pending a stock-service audit; provide power callbacks through
-`cat_platform_services` if a host daemon should own those actions.
+is disabled because power management is handled by the host launcher/daemon;
+provide power callbacks through `cat_platform_services` if a host daemon should
+own those actions.
 
 ### CPU & Fan
 
