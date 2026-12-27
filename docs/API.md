@@ -523,7 +523,7 @@ Render text truncated with "..." if it exceeds `max_w`. If the text fits, it is 
 
 #### `int cat_draw_text_wrapped(TTF_Font *font, const char *text, int x, int y, int max_w, cat_draw_color color, cat_text_align align)`
 
-Render multi-line word-wrapped text and return the rendered height.
+Render multi-line word-wrapped text and return the rendered height. Lines break at spaces and at `\n`. Chinese and Japanese have no spaces, so a line also breaks beside a CJK character, keeping closing punctuation off the start of a line and opening punctuation off the end. A word wider than `max_w` overflows on a line of its own.
 
 #### `int cat_measure_text(TTF_Font *font, const char *text)`
 
