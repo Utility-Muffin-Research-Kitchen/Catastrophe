@@ -70,6 +70,13 @@ int main(void) {
     expect("ellipsis", "一二三四五…六", five, "一二三四|五…六");
     expect("small kana and long mark", "ああああキャー", five, "ああああ|キャー");
 
+    /* At a width of 1 every place that may break does. */
+    expect("small katakana extensions", "カㇰ二", 1, "カㇰ|二");
+    expect("variation selectors", "一\uFE00二\U000E0100三", 1, "一\uFE00|二\U000E0100|三");
+    expect("tone marks", "一\u302A二", 1, "一\u302A|二");
+    expect("halfwidth Hangul", "\uFFA1\uFFC2 \uFFA1\uFFC2", 1, "\uFFA1\uFFC2|\uFFA1\uFFC2");
+    expect("halfwidth katakana", "ｱｲ", 1, "ｱ|ｲ");
+
     /* A Latin word inside keeps its letters together and may stand beside a
        character with no space. */
     int mixed = width_of("请打开Settings");

@@ -5079,8 +5079,11 @@ static bool cat__cp_no_line_start(uint32_t cp) {
         case 0xFF65: case 0xFF70: case 0xFF9E: case 0xFF9F:              /* ･ ｰ ﾞ ﾟ   */
             return true;
         default:
-            return (cp >= 0xFF67u && cp <= 0xFF6Fu) ||  /* halfwidth small kana */
-                   (cp >= 0xFE00u && cp <= 0xFE0Fu);    /* variation selectors  */
+            return (cp >= 0x302Au && cp <= 0x302Fu) ||  /* tone marks           */
+                   (cp >= 0x31F0u && cp <= 0x31FFu) ||  /* small katakana for Ainu */
+                   (cp >= 0xFF67u && cp <= 0xFF6Fu) ||  /* halfwidth small kana */
+                   (cp >= 0xFE00u && cp <= 0xFE0Fu) ||  /* variation selectors  */
+                   (cp >= 0xE0100u && cp <= 0xE01EFu);  /* ... for ideographs   */
     }
 }
 
@@ -5100,10 +5103,16 @@ static bool cat__cp_no_line_end(uint32_t cp) {
     }
 }
 
+/* Hangul for line breaking: also the halfwidth letters, which cat__cp_is_hangul
+   leaves out because it picks the font, and the CJK face draws them. */
+static bool cat__cp_wraps_as_hangul(uint32_t cp) {
+    return cat__cp_is_hangul(cp) || (cp >= 0xFFA0u && cp <= 0xFFDCu);
+}
+
 /* Whether a line may break between two code points that no space separates. */
 static bool cat__cjk_break_between(uint32_t prev, uint32_t next) {
     if (!cat__cp_is_cjk(prev) && !cat__cp_is_cjk(next)) return false;
-    if (cat__cp_is_hangul(prev) || cat__cp_is_hangul(next)) return false;
+    if (cat__cp_wraps_as_hangul(prev) || cat__cp_wraps_as_hangul(next)) return false;
     return !cat__cp_no_line_start(next) && !cat__cp_no_line_end(prev);
 }
 
