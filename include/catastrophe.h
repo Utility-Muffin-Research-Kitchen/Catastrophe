@@ -3008,66 +3008,60 @@ static TTF_Font *cat__get_symbol_font_small(void) {
  * ellipsizing and the marquee compute widths against a different face than the
  * one that renders. Both go through cat__font_for_text for that reason. */
 
-/* True if the UTF-8 string contains a codepoint that the Latin families lack.
-   Covers CJK Unified plus Ext-A, compatibility ideographs, CJK punctuation,
-   fullwidth forms, and kana -- Japanese ROM names are as common as Chinese
-   ones. Decodes only far enough to classify; malformed bytes are skipped. */
-static bool cat__text_has_cjk(const char *s) {
+/* Decode the code point at `s` (not at its NUL) into *cp and return its length in
+   bytes. Returns 0 for a stray continuation byte or a truncated sequence, which
+   the caller steps over one byte at a time. */
+static int cat__utf8_decode(const char *s, uint32_t *cp) {
+    const unsigned char *p = (const unsigned char *)s;
+    int len;
+    if (*p < 0x80)                { *cp = *p; return 1; }
+    else if ((*p & 0xE0) == 0xC0) { *cp = *p & 0x1Fu; len = 2; }
+    else if ((*p & 0xF0) == 0xE0) { *cp = *p & 0x0Fu; len = 3; }
+    else if ((*p & 0xF8) == 0xF0) { *cp = *p & 0x07u; len = 4; }
+    else return 0;
+    for (int i = 1; i < len; i++) {
+        if ((p[i] & 0xC0) != 0x80) return 0;
+        *cp = (*cp << 6) | (uint32_t)(p[i] & 0x3Fu);
+    }
+    return len;
+}
+
+/* A codepoint that the Latin families lack: CJK Unified plus Ext-A,
+   compatibility ideographs, CJK punctuation, fullwidth forms, and kana --
+   Japanese ROM names are as common as Chinese ones. */
+static bool cat__cp_is_cjk(uint32_t cp) {
+    return (cp >= 0x3000u && cp <= 0x30FFu) ||   /* CJK punctuation + kana     */
+           (cp >= 0x3400u && cp <= 0x4DBFu) ||   /* CJK Unified Ext-A          */
+           (cp >= 0x4E00u && cp <= 0x9FFFu) ||   /* CJK Unified                */
+           (cp >= 0xF900u && cp <= 0xFAFFu) ||   /* compatibility ideographs   */
+           (cp >= 0xFF00u && cp <= 0xFFEFu);     /* fullwidth / halfwidth forms*/
+}
+
+/* Hangul: syllables, the jamo blocks, or the parenthesized and circled forms. */
+static bool cat__cp_is_hangul(uint32_t cp) {
+    return (cp >= 0x1100u && cp <= 0x11FFu) ||   /* Jamo                       */
+           (cp >= 0x3130u && cp <= 0x318Fu) ||   /* Compatibility Jamo         */
+           (cp >= 0x3200u && cp <= 0x321Eu) ||   /* Parenthesized Hangul       */
+           (cp >= 0x3260u && cp <= 0x327Eu) ||   /* Circled Hangul             */
+           (cp >= 0xA960u && cp <= 0xA97Fu) ||   /* Jamo Extended-A            */
+           (cp >= 0xAC00u && cp <= 0xD7FFu);     /* Syllables, Jamo Extended-B */
+}
+
+/* True if the UTF-8 string contains a codepoint `match` accepts. */
+static bool cat__text_has(const char *s, bool (*match)(uint32_t cp)) {
     if (!s) return false;
-    for (const unsigned char *p = (const unsigned char *)s; *p; ) {
+    while (*s) {
+        if ((unsigned char)*s < 0x80) { s++; continue; }    /* ASCII fast path */
         uint32_t cp;
-        int len;
-        if (*p < 0x80)            { p++; continue; }        /* ASCII fast path */
-        else if ((*p & 0xE0) == 0xC0) { cp = *p & 0x1Fu; len = 2; }
-        else if ((*p & 0xF0) == 0xE0) { cp = *p & 0x0Fu; len = 3; }
-        else if ((*p & 0xF8) == 0xF0) { cp = *p & 0x07u; len = 4; }
-        else                      { p++; continue; }        /* stray continuation */
-        int i = 1;
-        for (; i < len; i++) {
-            if ((p[i] & 0xC0) != 0x80) break;               /* truncated sequence */
-            cp = (cp << 6) | (uint32_t)(p[i] & 0x3Fu);
-        }
-        if (i < len) { p++; continue; }
-        p += len;
-        if ((cp >= 0x3000u && cp <= 0x30FFu) ||   /* CJK punctuation + kana     */
-            (cp >= 0x3400u && cp <= 0x4DBFu) ||   /* CJK Unified Ext-A          */
-            (cp >= 0x4E00u && cp <= 0x9FFFu) ||   /* CJK Unified                */
-            (cp >= 0xF900u && cp <= 0xFAFFu) ||   /* compatibility ideographs   */
-            (cp >= 0xFF00u && cp <= 0xFFEFu))     /* fullwidth / halfwidth forms*/
-            return true;
+        int len = cat__utf8_decode(s, &cp);
+        if (len && match(cp)) return true;
+        s += len ? len : 1;
     }
     return false;
 }
 
-/* True if the UTF-8 string contains Hangul: syllables, the jamo blocks, or the
-   parenthesized and circled forms. */
-static bool cat__text_has_hangul(const char *s) {
-    if (!s) return false;
-    for (const unsigned char *p = (const unsigned char *)s; *p; ) {
-        uint32_t cp;
-        int len;
-        if (*p < 0x80)            { p++; continue; }        /* ASCII fast path */
-        else if ((*p & 0xE0) == 0xC0) { cp = *p & 0x1Fu; len = 2; }
-        else if ((*p & 0xF0) == 0xE0) { cp = *p & 0x0Fu; len = 3; }
-        else if ((*p & 0xF8) == 0xF0) { cp = *p & 0x07u; len = 4; }
-        else                      { p++; continue; }        /* stray continuation */
-        int i = 1;
-        for (; i < len; i++) {
-            if ((p[i] & 0xC0) != 0x80) break;
-            cp = (cp << 6) | (uint32_t)(p[i] & 0x3Fu);
-        }
-        if (i < len) { p++; continue; }
-        p += len;
-        if ((cp >= 0x1100u && cp <= 0x11FFu) ||   /* Jamo                       */
-            (cp >= 0x3130u && cp <= 0x318Fu) ||   /* Compatibility Jamo         */
-            (cp >= 0x3200u && cp <= 0x321Eu) ||   /* Parenthesized Hangul       */
-            (cp >= 0x3260u && cp <= 0x327Eu) ||   /* Circled Hangul             */
-            (cp >= 0xA960u && cp <= 0xA97Fu) ||   /* Jamo Extended-A            */
-            (cp >= 0xAC00u && cp <= 0xD7FFu))     /* Syllables, Jamo Extended-B */
-            return true;
-    }
-    return false;
-}
+static bool cat__text_has_cjk(const char *s)    { return cat__text_has(s, cat__cp_is_cjk); }
+static bool cat__text_has_hangul(const char *s) { return cat__text_has(s, cat__cp_is_hangul); }
 
 /* Resolve the stylesheet's cjk_font path the same way cat__load_fonts resolves a
    themed family: absolute, then CAT_FONTS_DIR, then the shared res/fonts tree. */
@@ -5048,6 +5042,118 @@ int cat_measure_text_ellipsized(TTF_Font *font, const char *text, int max_w) {
     return result_w;
 }
 
+/* ─── Line breaking ──────────────────────────────────────────────────────
+ * Lines break at spaces and explicit newlines, and, for Chinese and Japanese,
+ * which have no spaces, beside a CJK character. Hangul never breaks: Korean has
+ * spaces and keeps its words whole. Closing punctuation stays off the start of a
+ * line and opening punctuation off the end. */
+
+/* Never starts a line: closing punctuation, and the small kana and marks that
+   belong to the character before them. Straight quotes can be either kind, so
+   they are in both lists; a no-break space holds on to both its neighbours. */
+static bool cat__cp_no_line_start(uint32_t cp) {
+    switch (cp) {
+        case '!': case '"': case '%': case '\'': case ')': case ',': case '-':
+        case '.': case '/': case ':': case ';': case '?': case ']': case '}':
+        case 0x00A0:                                    /* no-break space      */
+        case 0x00B7: case 0x00BB:                       /* · »                 */
+        case 0x2019: case 0x201D: case 0x203A:          /* ’ ” ›               */
+        case 0x2025: case 0x2026:                       /* ‥ …                 */
+        case 0x3000: case 0x3001: case 0x3002:          /* ideographic space 、 。 */
+        case 0x3005: case 0x303B:                       /* 々 〻               */
+        case 0x3009: case 0x300B: case 0x300D: case 0x300F: case 0x3011: /* 〉 》 」 』 】 */
+        case 0x3015: case 0x3017: case 0x3019: case 0x301B:              /* 〕 〗 〙 〛 */
+        case 0x301C: case 0x301E: case 0x301F:          /* 〜 〞 〟            */
+        case 0x3041: case 0x3043: case 0x3045: case 0x3047: case 0x3049: /* ぁ ぃ ぅ ぇ ぉ */
+        case 0x3063: case 0x3083: case 0x3085: case 0x3087: case 0x308E: /* っ ゃ ゅ ょ ゎ */
+        case 0x3095: case 0x3096:                       /* ゕ ゖ               */
+        case 0x3099: case 0x309A: case 0x309B: case 0x309C: /* voicing marks   */
+        case 0x309D: case 0x309E:                       /* ゝ ゞ               */
+        case 0x30A1: case 0x30A3: case 0x30A5: case 0x30A7: case 0x30A9: /* ァ ィ ゥ ェ ォ */
+        case 0x30C3: case 0x30E3: case 0x30E5: case 0x30E7: case 0x30EE: /* ッ ャ ュ ョ ヮ */
+        case 0x30F5: case 0x30F6:                       /* ヵ ヶ               */
+        case 0x30FB: case 0x30FC: case 0x30FD: case 0x30FE: /* ・ ー ヽ ヾ      */
+        case 0xFF01: case 0xFF05: case 0xFF09: case 0xFF0C: case 0xFF0E: /* ！ ％ ） ， ． */
+        case 0xFF1A: case 0xFF1B: case 0xFF1F: case 0xFF3D: case 0xFF5D: /* ： ； ？ ］ ｝ */
+        case 0xFF5E: case 0xFF60: case 0xFF61: case 0xFF63: case 0xFF64: /* ～ ｠ ｡ ｣ ､ */
+        case 0xFF65: case 0xFF70: case 0xFF9E: case 0xFF9F:              /* ･ ｰ ﾞ ﾟ   */
+            return true;
+        default:
+            return (cp >= 0xFF67u && cp <= 0xFF6Fu) ||  /* halfwidth small kana */
+                   (cp >= 0xFE00u && cp <= 0xFE0Fu);    /* variation selectors  */
+    }
+}
+
+/* Never ends a line: opening punctuation. */
+static bool cat__cp_no_line_end(uint32_t cp) {
+    switch (cp) {
+        case '"': case '\'': case '(': case '[': case '{':
+        case 0x00A0:                                    /* no-break space      */
+        case 0x00AB:                                    /* «                   */
+        case 0x2018: case 0x201C: case 0x2039:          /* ‘ “ ‹               */
+        case 0x3008: case 0x300A: case 0x300C: case 0x300E: case 0x3010: /* 〈 《 「 『 【 */
+        case 0x3014: case 0x3016: case 0x3018: case 0x301A: case 0x301D: /* 〔 〖 〘 〚 〝 */
+        case 0xFF08: case 0xFF3B: case 0xFF5B: case 0xFF5F: case 0xFF62: /* （ ［ ｛ ｟ ｢ */
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* Whether a line may break between two code points that no space separates. */
+static bool cat__cjk_break_between(uint32_t prev, uint32_t next) {
+    if (!cat__cp_is_cjk(prev) && !cat__cp_is_cjk(next)) return false;
+    if (cat__cp_is_hangul(prev) || cat__cp_is_hangul(next)) return false;
+    return !cat__cp_no_line_start(next) && !cat__cp_no_line_end(prev);
+}
+
+/* The first place after `p` where a line may break: a space, a newline, the end
+   of the text, or a character the next line may start with. Always on a
+   character boundary. */
+static char *cat__next_break(char *p) {
+    uint32_t prev = 0;
+    for (char *c = p; ; ) {
+        if (*c == '\0' || *c == ' ' || *c == '\n') return c;
+        uint32_t cp = 0;                       /* 0 for a malformed byte */
+        int len = cat__utf8_decode(c, &cp);
+        if (len == 0) { cp = 0; len = 1; }
+        if (c > p && cat__cjk_break_between(prev, cp)) return c;
+        prev = cp;
+        c += len;
+    }
+}
+
+/* Where the line that starts at `line_start` ends: at the last break that keeps
+   it within max_w. The caller skips a space or newline there; anything else
+   starts the next line. Drawing and counting both take their lines from here, so
+   a measured height is always the drawn one. */
+static char *cat__wrap_line_end(TTF_Font *font, char *line_start, int max_w) {
+    char *best_break = NULL;
+    char *p = line_start;
+
+    while (*p) {
+        char *next = cat__next_break(p);
+
+        /* Check if text up to there fits */
+        char saved = *next;
+        *next = '\0';
+        int tw = 0;
+        TTF_SizeUTF8(font, line_start, &tw, NULL);
+        *next = saved;
+
+        if (tw > max_w && best_break) break;   /* break at last good position */
+        best_break = next;
+
+        if (*next == '\n' || *next == '\0') break;
+        p = *next == ' ' ? next + 1 : next;
+    }
+
+    /* Single word wider than max_w, or end of text */
+    if (!best_break || best_break == line_start)
+        best_break = line_start + strlen(line_start);
+    return best_break;
+}
+
 int cat_draw_text_wrapped(TTF_Font *font, const char *text, int x, int y, int max_w, cat_draw_color color, cat_text_align align) {
     font = cat__font_for_text(font, text);   /* draw and measure must agree */
     if (!font || !text || !text[0] || max_w <= 0) return 0;
@@ -5069,44 +5175,7 @@ int cat_draw_text_wrapped(TTF_Font *font, const char *text, int x, int y, int ma
             continue;
         }
 
-        /* Find how much text fits on this line */
-        char *best_break = NULL;
-        char *p = line_start;
-
-        while (*p) {
-            /* Find next word boundary */
-            char *word_end = p;
-            while (*word_end && *word_end != ' ' && *word_end != '\n') word_end++;
-
-            /* Check if text up to word_end fits */
-            char saved = *word_end;
-            *word_end = '\0';
-
-            int tw = 0;
-            TTF_SizeUTF8(font, line_start, &tw, NULL);
-
-            *word_end = saved;
-
-            if (tw > max_w && best_break) {
-                /* Doesn't fit — break at last good position */
-                break;
-            }
-
-            best_break = word_end;
-
-            if (*word_end == '\n') {
-                best_break = word_end;
-                break;
-            }
-
-            if (*word_end == '\0') break;
-            p = word_end + 1;
-        }
-
-        if (!best_break || best_break == line_start) {
-            /* Single word wider than max_w, or end of text */
-            best_break = line_start + strlen(line_start);
-        }
+        char *best_break = cat__wrap_line_end(font, line_start, max_w);
 
         /* Render this line */
         char saved = *best_break;
@@ -5152,38 +5221,7 @@ static int cat__wrapped_line_count(TTF_Font *font, const char *text, int max_w) 
             continue;
         }
 
-        char *best_break = NULL;
-        char *p = line_start;
-
-        while (*p) {
-            char *word_end = p;
-            while (*word_end && *word_end != ' ' && *word_end != '\n') word_end++;
-
-            char saved = *word_end;
-            *word_end = '\0';
-
-            int tw = 0;
-            TTF_SizeUTF8(font, line_start, &tw, NULL);
-
-            *word_end = saved;
-
-            if (tw > max_w && best_break) break;
-
-            best_break = word_end;
-
-            if (*word_end == '\n') {
-                best_break = word_end;
-                break;
-            }
-
-            if (*word_end == '\0') break;
-            p = word_end + 1;
-        }
-
-        if (!best_break || best_break == line_start) {
-            best_break = line_start + strlen(line_start);
-        }
-
+        char *best_break = cat__wrap_line_end(font, line_start, max_w);
         lines++;
 
         if (*best_break == ' ' || *best_break == '\n')
