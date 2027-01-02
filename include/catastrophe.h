@@ -885,6 +885,8 @@ typedef struct {
     }                   wake_probe;
     #endif
     int                 idle_wake_fd;      /* borrowed application wake source, -1 = none */
+    bool                display_known;     /* display_fd is SDL's connection to the compositor */
+    int                 display_fd;
     bool                input_backend_ready; /* joystick subsystem + devices opened */
     bool                input_prepared;    /* cat_prepare_input() ran SDL's joystick init */
 
@@ -1447,6 +1449,13 @@ bool           cat_is_cancelled(int result);
 
 void  cat_request_frame(void);
 void  cat_request_frame_in(uint32_t ms);
+/* The status an app exits with when its display is gone. On Leaf's devices the
+   compositor can crash or be restarted, and a window can't move to the new
+   one: cat_poll_input() then ends the process with exit(), whatever screen the
+   app is on, and Leaf shows its launcher again. An app with something to put
+   right first does that from atexit(). */
+#define CAT_EXIT_DISPLAY_LOST 3
+
 /* POSIX: wake cat_present() when fd is readable (e.g. a signal self-pipe).
    The caller owns and drains fd; pass -1 to detach before closing it. */
 void  cat_set_idle_wake_fd(int fd);
@@ -1462,6 +1471,10 @@ void  cat_set_idle_wake_fd(int fd);
 #endif
 
 #include "cjson/cJSON.h"
+
+#ifdef CAT__LEAF_DEVICE
+#include <SDL2/SDL_syswm.h> /* cat__find_display_fd() */
+#endif
 
 /* Global state singleton */
 static cat__state cat__g = {0};
@@ -3822,9 +3835,58 @@ static void cat__pad_remove(SDL_JoystickID id) {
     cat__g.wake_dirty = true;
 }
 
+/* ─── A display that is gone ───────────────────────────────────────────────
+ * When the compositor goes, SDL says so once, with the SDL_QUIT that a SIGTERM
+ * gives too. As a press of B it only closed a dialog or went a screen back,
+ * and the app ran on without a window until the device was switched off. The
+ * connection itself tells the two apart: its socket hangs up, and never comes
+ * back. */
+
+/* The socket of SDL's Wayland connection, or -1 without one. Only looked up on
+ * Leaf's devices: elsewhere SDL_syswm.h can bring in X11's headers, whose
+ * names would reach the app. */
+static int cat__find_display_fd(SDL_Window *window) CAT__MAYBE_UNUSED;
+static int cat__find_display_fd(SDL_Window *window) {
+    int fd = -1;
+#if defined(CAT__LEAF_DEVICE)
+    SDL_SysWMinfo info;
+    memset(&info, 0, sizeof(info));
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WAYLAND) return -1;
+    /* info.info.wl.display, which is the first field. The header leaves `wl`
+       out when the toolchain's SDL has no Wayland, and the device's has it. */
+    void *display = NULL;
+    memcpy(&display, &info.info, sizeof(display));
+    void *lib = display ? SDL_LoadObject("libwayland-client.so.0") : NULL;
+    if (!lib) return -1;
+    void *symbol = SDL_LoadFunction(lib, "wl_display_get_fd");
+    int (*get_fd)(void *) = NULL;
+    memcpy(&get_fd, &symbol, sizeof(get_fd));
+    if (get_fd) fd = get_fd(display);
+    SDL_UnloadObject(lib); /* SDL holds it too */
+#else
+    (void)window;
+#endif
+    return fd;
+}
+
+static bool cat__display_lost(void) {
+#if defined(CAT__LEAF_DEVICE)
+    if (!cat__g.display_known) return false;
+    struct pollfd pfd = { cat__g.display_fd, 0, 0 }; /* a hangup is always told */
+    return poll(&pfd, 1, 0) > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL));
+#else
+    return false;
+#endif
+}
+
 static void cat__handle_sdl_event(SDL_Event *ev, uint32_t now) {
     switch (ev->type) {
         case SDL_QUIT:
+            if (cat__display_lost()) {
+                cat_log("The display is gone, and the window with it: exiting");
+                exit(CAT_EXIT_DISPLAY_LOST);
+            }
             cat__input_push(CAT_BTN_B, true);
             break;
 
@@ -4374,17 +4436,17 @@ void cat_present(void) {
             /* Gamepads the probe worker found since the last frame. */
             cat__wake_adopt();
             if (cat__g.wake_fd_count > 0 || cat__g.idle_wake_fd >= 0 ||
-                cat__g.wake_probe.running) {
+                cat__g.wake_probe.running || cat__g.display_known) {
                 uint32_t start = SDL_GetTicks();
                 int remaining = timeout;
                 while (remaining > 0) {
-                    struct pollfd pfds[CAT__WAKE_MAX_FDS + 2];
+                    struct pollfd pfds[CAT__WAKE_MAX_FDS + 3];
                     int wake_count = cat__g.wake_fd_count;
                     for (int i = 0; i < wake_count; i++) {
                         pfds[i] = (struct pollfd){ cat__g.wake_fds[i], POLLIN, 0 };
                     }
                     int count = wake_count;
-                    int idle_slot = -1, probe_slot = -1;
+                    int idle_slot = -1, probe_slot = -1, display_slot = -1;
                     if (cat__g.idle_wake_fd >= 0) {
                         idle_slot = count;
                         pfds[count++] = (struct pollfd){ cat__g.idle_wake_fd, POLLIN, 0 };
@@ -4393,6 +4455,12 @@ void cat_present(void) {
                     if (cat__g.wake_probe.running) {
                         probe_slot = count;
                         pfds[count++] = (struct pollfd){ cat__g.wake_probe.notify[0], POLLIN, 0 };
+                    }
+                    /* Only its hangup: what the compositor says can wait for
+                     * the next frame, but without one nobody sees this app. */
+                    if (cat__g.display_known) {
+                        display_slot = count;
+                        pfds[count++] = (struct pollfd){ cat__g.display_fd, 0, 0 };
                     }
                     /* Never sleep past a rebind opportunity. A controller that
                      * connects while we are blocked here is not in this fd set,
@@ -4417,6 +4485,7 @@ void cat_present(void) {
                         continue;
                     }
                     if (idle_slot >= 0 && pfds[idle_slot].revents != 0) break;
+                    if (display_slot >= 0 && pfds[display_slot].revents != 0) break;
                     bool woke = false;
                     bool gone = false;
                     for (int i = 0; i < wake_count; i++) {
@@ -8278,6 +8347,8 @@ int cat_init(cat_config *cfg) {
         SDL_Quit();
         return CAT_ERROR;
     }
+    cat__g.display_fd = cat__find_display_fd(cat__g.window);
+    cat__g.display_known = cat__g.display_fd >= 0;
     CAT__INIT_MARK(init_ms_window);
 
     /* Set render quality hint before creating renderer/textures */
@@ -8692,6 +8763,7 @@ void cat_quit(void) {
         SDL_DestroyWindow(cat__g.window);
         cat__g.window = NULL;
     }
+    cat__g.display_known = false;
 
     /* Close log file */
     if (cat__g.log_file && cat__g.log_file != stderr) {

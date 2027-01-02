@@ -451,6 +451,15 @@ recognised gamepads), platform-specific scancodes (my355), power/quit events,
 and directional repeat. MLP1 uses the Leaf Gamepad raw button mapping and
 maps the stick click to `CAT_BTN_STICK`.
 
+A quit (SIGTERM, a closed window) arrives as a press of `CAT_BTN_B`. A display
+that is gone does not: on Leaf's devices the compositor can crash or be
+restarted, and a window cannot move to the new one. `cat_poll_input()` then
+ends the process with `exit(CAT_EXIT_DISPLAY_LOST)` (3), whatever screen the
+app is on, so Leaf can show its launcher again. An app that is asleep in
+`cat_present()` wakes for it. Nothing after your main loop runs in that case:
+put what must happen (a backlight switched back on, a child process told to
+stop) in an `atexit()` handler.
+
 #### `void cat_flip_face_buttons(bool flip)`
 
 Swap A/B and X/Y button mappings. When `flip` is true, hardware A reports as `CAT_BTN_B` and vice versa (likewise X/Y). Useful for platforms where the firmware already swaps face buttons.
